@@ -60,35 +60,10 @@
     </div>
   </section>
 
-  <!-- TOOL: GIVEAWAY WHEEL -->
-  <section class="tool" id="tool-wheel" hidden>
-    <div class="wheel-wrap">
-      <div class="pointer" aria-hidden="true"></div>
-      <canvas id="wheel" width="900" height="900"></canvas>
-    </div>
-    <div class="side">
-      <div class="count" id="wheelCount">0 on the wheel</div>
-      <button class="btn spin" id="spin">Spin</button>
-      <div class="row">
-        <button class="btn line" id="addBuyer">Add buyer</button>
-        <button class="btn line" id="showList">Who's on</button>
-      </div>
-      <div class="status" id="feedStatus"></div>
-    </div>
-  </section>
+  <!-- The giveaway wheel moved to OBS: see wheel/ (on-stream wheel + control panel). -->
 </main>
 
 <nav class="tabs" id="tabs"></nav>
-
-<!-- Winner pop-up -->
-<div class="overlay" id="winner" hidden>
-  <div class="winner-card">
-    <div class="eyebrow">Winner</div>
-    <h1 id="winnerName"></h1>
-    <p>Taken off the wheel.</p>
-    <button class="btn" id="winnerOk">Done</button>
-  </div>
-</div>
 
 <!-- Pop-up sheet used by every tool -->
 <div class="overlay sheet" id="sheet" hidden>
@@ -103,10 +78,8 @@
 <script src="lib/card-core.js"></script>
 <script src="lib/art-hash.js"></script>
 <script src="lib/selling-points.js"></script>
-<script src="lib/giveaway-core.js"></script>
 <script src="app.js"></script>
 <script src="tools/scanner.js"></script>
-<script src="tools/wheel.js"></script>
 <script>FH.start();</script>
 </body>
 </html>

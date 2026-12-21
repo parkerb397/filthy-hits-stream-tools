@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Giveaway Wheel - Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Roboto+Condensed:ital,wght@0,500;0,600;1,400;1,600&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header>
+  <div class="title"><b>Giveaway Wheel</b><em>Control</em></div>
+  <div class="link" id="link"><span class="dot"></span><span id="linkText">Looking for the stream wheel</span></div>
+</header>
+
+<div class="preview"><div class="pointer"></div><canvas id="mini" width="520" height="520"></canvas></div>
+<div class="count" id="count">0 on the wheel</div>
+<button class="btn spin" id="spin">Spin</button>
+
+<div class="winner" id="winner" hidden>
+  <div class="eyebrow">Winner</div>
+  <h2 id="winnerName"></h2>
+  <div class="row">
+    <button class="btn line" id="hideWinner">Hide from stream</button>
+    <button class="btn line" id="undo">Undo</button>
+  </div>
+</div>
+
+<section>
+  <h3>Add a buyer</h3>
+  <div class="add">
+    <input id="name" type="text" placeholder="Buyer name" autocomplete="off" spellcheck="false">
+    <button class="btn" id="add">Add</button>
+  </div>
+  <p class="fine">Paste several names at once, separated by commas. Anyone entered before is skipped.</p>
+  <div class="note" id="note"></div>
+</section>
+
+<section>
+  <h3>On the wheel <span id="onCount"></span></h3>
+  <ul class="people" id="people"></ul>
+  <h3>Recent winners</h3>
+  <ul class="people" id="winners"></ul>
+  <p class="fine" id="history"></p>
+</section>
+
+<details>
+  <summary>Settings</summary>
+  <label class="field">Buyer feed link (auto-add buyers)
+    <input id="feed" type="url" placeholder="https://..." spellcheck="false">
+  </label>
+  <button class="btn line" id="feedSave">Save link</button>
+  <p class="fine" id="feedStatus"></p>
+  <label class="toggle"><input type="checkbox" id="sound"> Tick sound on stream</label>
+  <label class="toggle"><input type="checkbox" id="joins"> Show new buyers on stream</label>
+  <label class="field">Winner stays on stream for (seconds)
+    <input id="hold" type="number" min="5" max="120" step="5">
+  </label>
+  <div class="danger">
+    <button class="btn" id="clear">Clear the wheel</button>
+    <button class="btn" id="reset">Forget all past buyers</button>
+    <p class="fine">Clearing keeps the "already entered" list. Forgetting lets everyone enter again. Both ask you to tap twice.</p>
+  </div>
+</details>
+
+<p class="fine foot" id="ver"></p>
+
+<script src="../lib/giveaway-core.js"></script>
+<script src="wheel.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>

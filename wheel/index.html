@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Filthy Hits - Giveaway Wheel (on stream)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Roboto+Condensed:ital,wght@0,600;1,400;1,600&display=swap" rel="stylesheet">
+<style>
+  /* ON-STREAM WHEEL. Add as an OBS Browser Source, 1080 x 1080. Background is transparent. */
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+  body{display:grid;place-items:center;font-family:"Roboto Condensed",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+  .stage{position:relative;width:min(100vw,100vh);height:min(100vw,100vh)}
+  .wheel{position:absolute;left:7%;top:7%;width:86%;height:86%;filter:drop-shadow(0 2.2vmin 4vmin rgba(0,0,0,.55))}
+  .wheel canvas{width:100%;height:100%;display:block;cursor:pointer}
+  .pointer{position:absolute;left:50%;top:3.2%;transform:translateX(-50%);width:0;height:0;z-index:2;
+    border-left:3.2vmin solid transparent;border-right:3.2vmin solid transparent;border-top:6.4vmin solid #FFBD65;
+    filter:drop-shadow(0 .6vmin 1vmin rgba(0,0,0,.65))}
+  .count{position:absolute;left:50%;bottom:1.2%;transform:translateX(-50%);padding:1vmin 3vmin;border-radius:99px;
+    background:rgba(7,19,23,.86);border:.25vmin solid rgba(255,189,101,.55);color:#e9eeed;font-style:italic;font-weight:600;
+    font-size:3.2vmin;letter-spacing:.16em;text-transform:uppercase;white-space:nowrap}
+  .count[hidden]{display:none}
+  .winner{position:absolute;left:6%;right:6%;top:50%;transform:translateY(-50%);z-index:5;text-align:center;
+    padding:5vmin 4vmin 5.5vmin;border-radius:4vmin;background:linear-gradient(180deg,rgba(14,37,43,.97),rgba(7,19,23,.97));
+    border:.4vmin solid #FFBD65;box-shadow:0 4vmin 10vmin rgba(0,0,0,.7);animation:pop .5s cubic-bezier(.2,.9,.3,1.25)}
+  .winner[hidden]{display:none}
+  .winner .eyebrow{font-style:italic;font-weight:600;font-size:4.2vmin;letter-spacing:.3em;text-transform:uppercase;color:#2ec4c4}
+  .winner h1{margin:2vmin 0 0;font-family:Anton,Impact,sans-serif;font-weight:400;color:#FFBD65;text-transform:uppercase;
+    font-size:12vmin;line-height:1;word-break:break-word}
+  .join{position:absolute;left:50%;top:0;transform:translateX(-50%);z-index:4;padding:1.2vmin 3.4vmin;border-radius:99px;
+    background:#02A0A0;color:#fff;font-weight:600;font-style:italic;font-size:3.4vmin;letter-spacing:.06em;white-space:nowrap;
+    box-shadow:0 1vmin 3vmin rgba(0,0,0,.5);animation:drop .35s ease-out}
+  .join[hidden]{display:none}
+  @keyframes pop{from{transform:translateY(-50%) scale(.8);opacity:0}to{transform:translateY(-50%) scale(1);opacity:1}}
+  @keyframes drop{from{transform:translate(-50%,-80%);opacity:0}to{transform:translate(-50%,0);opacity:1}}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="pointer" aria-hidden="true"></div>
+  <div class="wheel"><canvas id="wheel" width="1100" height="1100"></canvas></div>
+  <div class="count" id="count"></div>
+  <div class="join" id="join" hidden></div>
+  <div class="winner" id="winner" hidden><div class="eyebrow">Winner</div><h1 id="winnerName"></h1></div>
+</div>
+<script src="../lib/giveaway-core.js"></script>
+<script src="wheel.js"></script>
+<script src="stage.js"></script>
+</body>
+</html>

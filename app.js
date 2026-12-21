@@ -5,7 +5,7 @@
  */
 (function () {
   'use strict';
-  var VERSION = '3.2.0';   // keep in sync with version.json and sw.js
+  var VERSION = '3.3.0';   // keep in sync with version.json and sw.js
   var tools = [];
   var current = null;
   var settingsKey = 'fh.settings.v1';
@@ -14,7 +14,7 @@
   var FH = {
     version: VERSION,
     $: $,
-    settings: load(settingsKey) || { sound: true, feedUrl: '', feedEvery: 15 },
+    settings: load(settingsKey) || {},
 
     registerTool: function (t) { tools.push(t); },
 
@@ -73,6 +73,9 @@
       });
       $('sheetClose').onclick = FH.closeSheet;
       $('gear').onclick = openSettings;
+      // One tool = no tab bar, so the screen runs all the way to the bottom.
+      nav.hidden = tools.length < 2;
+      document.body.classList.toggle('one-tool', tools.length < 2);
       var saved = localStorage.getItem('fh.tab');
       FH.show(tools.some(function (t) { return t.id === saved; }) ? saved : tools[0].id);
       keepAwake();
@@ -87,14 +90,14 @@
 
   // Updates land by themselves: whenever the app comes back to the screen (and every 10 minutes
   // while it sits idle) it checks version.json. If there's a newer version it reloads quietly,
-  // but never during a wheel spin or with a pop-up open.
+  // but never with a pop-up open.
   function watchForUpdates() {
     if (location.protocol !== 'https:' && !/[?&]updcheck/.test(location.search)) return;
     var check = function () {
       fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
         .then(function (v) {
           if (!v || !v.version || v.version === VERSION) return;
-          var busy = (FH.wheel && FH.wheel.spinning && FH.wheel.spinning()) || !$('sheet').hidden || !$('winner').hidden;
+          var busy = !$('sheet').hidden;
           if (busy) { setTimeout(check, 15000); return; }
           location.reload();
         }).catch(function () {});
@@ -116,11 +119,10 @@
   function openSettings() {
     var parts = tools.map(function (t) { return t.settingsHtml ? t.settingsHtml() : ''; }).join('');
     FH.openSheet('Settings',
-      '<h3>Wheel</h3><label class="toggle"><input type="checkbox" id="setSound"' + (FH.settings.sound ? ' checked' : '') + '> Wheel sound</label>' +
       parts +
+      '<p class="fine">The giveaway wheel now lives in OBS, on the stream itself.</p>' +
       '<p class="fine">Filthy Hits Stream Tools v' + VERSION + '</p>',
       function () {
-        $('setSound').onchange = function () { FH.settings.sound = this.checked; FH.saveSettings(); };
         tools.forEach(function (t) { if (t.settingsMount) t.settingsMount(); });
       });
   }

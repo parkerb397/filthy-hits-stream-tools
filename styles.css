@@ -163,6 +163,11 @@ main{flex:1;min-height:0;position:relative}
 /* tabs */
 .tabs{flex:none;display:flex;height:calc(var(--tabs) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);
   border-top:1px solid var(--line);background:rgba(7,19,23,.92)}
+.tabs[hidden]{display:none}
+/* Single tool, no tab bar: the scan screen runs to the bottom edge. The buttons stop just above the
+   iPhone's home bar instead of leaving a dead strip under them. */
+body.one-tool #tool-scan{padding-bottom:max(8px,calc(env(safe-area-inset-bottom) - 12px))}
+body.one-tool .toast{bottom:calc(env(safe-area-inset-bottom) + 76px)}
 .tabs button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:var(--faint);
   font-family:var(--sub);font-style:italic;font-weight:600;font-size:.8rem;letter-spacing:.16em;text-transform:uppercase;position:relative}
 .tabs button.on{color:var(--text)}

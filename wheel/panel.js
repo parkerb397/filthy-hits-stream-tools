@@ -1,0 +1,183 @@
+/* CONTROL PANEL for the OBS giveaway wheel. Lives in an OBS Custom Browser Dock.
+ * Adds buyers (by hand or from the buyer feed link), spins, shows the winner, undo, lists.
+ * No browser pop-up dialogs anywhere: OBS docks can swallow them, so risky buttons ask for a second tap. */
+(function () {
+  'use strict';
+  var W = window.FHWheel, $ = function (id) { return document.getElementById(id); }, esc = W.esc;
+  var mini = $('mini'), playing = false, lastPong = 0, feedTimer = null, noteTimer = null, lastWinnerKey = null;
+
+  function note(text, warn) {
+    $('note').textContent = text;
+    $('note').className = 'note' + (warn ? ' warn' : '');
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(function () { $('note').textContent = ''; }, 6000);
+  }
+
+  // Two-tap confirm: first tap arms the button for 3 seconds, second tap does it.
+  function sure(btn, label, action) {
+    if (btn.classList.contains('sure')) { btn.classList.remove('sure'); btn.textContent = btn.dataset.label; action(); return; }
+    btn.dataset.label = btn.textContent;
+    btn.classList.add('sure');
+    btn.textContent = label;
+    setTimeout(function () { if (btn.classList.contains('sure')) { btn.classList.remove('sure'); btn.textContent = btn.dataset.label; } }, 3000);
+  }
+
+  function render() {
+    var G = W.giveaway(), on = G.s.entries, won = G.s.winners.slice(0, 15), m = W.meta();
+    if (!playing) W.draw(mini, on.map(function (e) { return e.name; }), m.rot || 0);
+    $('count').textContent = on.length === 1 ? '1 on the wheel' : on.length + ' on the wheel';
+    $('onCount').textContent = '(' + on.length + ')';
+    $('spin').disabled = playing || !on.length;
+    $('spin').textContent = playing ? 'Spinning...' : 'Spin';
+    $('people').innerHTML = on.length ? on.map(function (e) {
+      return '<li><span>' + esc(e.name) + '</span><button data-rm="' + esc(e.key) + '">Remove</button></li>';
+    }).join('') : '<li class="empty">Nobody yet. Buyers show up here.</li>';
+    $('winners').innerHTML = won.length ? won.map(function (w) {
+      return '<li><span>' + esc(w.name) + '</span><button data-back="' + esc(w.key) + '">Put back</button></li>';
+    }).join('') : '<li class="empty">No winners yet.</li>';
+    $('history').textContent = G.historyCount() + ' people have ever been entered. They can\'t be entered again.';
+  }
+
+  function added(res, where) {
+    var parts = [];
+    if (res.added.length) parts.push('Added ' + (res.added.length === 1 ? res.added[0] : res.added.length + ' buyers'));
+    if (res.skipped.length) parts.push('Skipped ' + res.skipped.length + ' already entered before' + (res.skipped.length <= 3 ? ' (' + res.skipped.join(', ') + ')' : ''));
+    if (parts.length) note((where ? where + ': ' : '') + parts.join('. ') + '.', !res.added.length);
+    if (res.added.length) { W.send('added', res.added); W.send('state'); }
+    render();
+  }
+
+  function addNames(text, source) {
+    var G = W.giveaway(), res = G.addMany(text, source);
+    if (res.added.length) W.save(G);
+    return res;
+  }
+
+  function showWinner(s) {
+    lastWinnerKey = s.winnerKey;
+    $('winnerName').textContent = s.winner;
+    $('winner').hidden = false;
+  }
+
+  function playSpin(s) {
+    if (playing) return;
+    playing = true;
+    $('winner').hidden = true;
+    render();
+    W.play(mini, s, { done: function () { playing = false; render(); showWinner(s); } });
+  }
+
+  $('spin').onclick = function () {
+    var r = W.spin();
+    if (r.error === 'empty') { note('No one on the wheel yet. Add buyers first.', true); return; }
+    if (r.spin) playSpin(r.spin);
+  };
+  $('hideWinner').onclick = function () {
+    var m = W.meta(); m.winnerHidden = true; W.saveMeta(m);
+    W.send('hidewinner'); $('winner').hidden = true;
+  };
+  $('undo').onclick = function () {
+    var btn = this;
+    sure(btn, 'Tap again to undo', function () {
+      var G = W.giveaway();
+      if (lastWinnerKey && G.putBack(lastWinnerKey)) {
+        W.save(G);
+        var m = W.meta(); m.winnerHidden = true; W.saveMeta(m);
+        W.send('hidewinner'); W.send('state');
+        $('winner').hidden = true;
+        note('Put ' + $('winnerName').textContent + ' back on the wheel.');
+        render();
+      }
+    });
+  };
+
+  function addFromBox() {
+    var v = $('name').value;
+    if (!v.trim()) { $('name').focus(); return; }
+    added(addNames(v, 'manual'));
+    $('name').value = '';
+    $('name').focus();
+  }
+  $('add').onclick = addFromBox;
+  $('name').addEventListener('keydown', function (e) { if (e.key === 'Enter') addFromBox(); });
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (t.dataset.rm) {
+      sure(t, 'Sure?', function () {
+        var G = W.giveaway(); G.removeEntry(t.dataset.rm); W.save(G); W.send('state'); render();
+      });
+    } else if (t.dataset.back) {
+      var G = W.giveaway(); G.putBack(t.dataset.back); W.save(G); W.send('state'); render();
+    }
+  });
+
+  // ---- settings ----
+  var m0 = W.meta();
+  $('feed').value = m0.feedUrl || '';
+  $('sound').checked = !!m0.sound;
+  $('joins').checked = !!m0.showJoins;
+  $('hold').value = m0.holdSecs;
+  function setMeta(k, v) { var m = W.meta(); m[k] = v; W.saveMeta(m); }
+  $('sound').onchange = function () { setMeta('sound', this.checked); };
+  $('joins').onchange = function () { setMeta('showJoins', this.checked); };
+  $('hold').onchange = function () { setMeta('holdSecs', Math.max(5, Math.min(120, Number(this.value) || 20))); };
+  $('feedSave').onclick = function () {
+    setMeta('feedUrl', $('feed').value.trim()); startFeed();
+    note(W.meta().feedUrl ? 'Auto-add link saved.' : 'Auto-add turned off.');
+  };
+  $('clear').onclick = function () {
+    sure(this, 'Tap again to clear', function () {
+      var G = W.giveaway(); G.clearWheel(); W.save(G); W.send('state'); render(); note('Wheel cleared.');
+    });
+  };
+  $('reset').onclick = function () {
+    sure(this, 'Tap again: everyone can re-enter', function () {
+      var G = W.giveaway(); G.resetHistory(); W.save(G); W.send('state'); render(); note('All past buyers forgotten.');
+    });
+  };
+
+  // ---- live buyer feed: any https link that returns a JSON list of buyer names ----
+  function startFeed() {
+    clearInterval(feedTimer);
+    var m = W.meta(), url = (m.feedUrl || '').trim();
+    if (!url) { $('feedStatus').textContent = 'Auto-add is off. Add buyers by hand above.'; return; }
+    var pull = function () {
+      fetch(url, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (json) {
+          var res = addNames(GiveawayCore.namesFromFeed(json), 'feed');
+          if (res.added.length) added({ added: res.added, skipped: [] }, 'New buyers');
+          $('feedStatus').textContent = 'Auto-add is ON. Checked ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + '.';
+        })
+        .catch(function () { $('feedStatus').textContent = 'Auto-add could not reach the buyer feed. Retrying...'; });
+    };
+    pull();
+    feedTimer = setInterval(pull, Math.max(5, m.feedEvery || 15) * 1000);
+  }
+
+  // ---- is the on-stream wheel there? ----
+  function link() {
+    var ok = Date.now() - lastPong < 7000;
+    $('link').className = 'link' + (ok ? ' ok' : '');
+    $('linkText').textContent = ok ? 'Stream wheel connected' : 'Stream wheel not found. Is the Browser Source in this scene?';
+  }
+  W.on(function (msg) {
+    if (msg.type === 'pong') { lastPong = Date.now(); link(); }
+    else if (msg.type === 'spin') playSpin(msg.data);
+    else if (msg.type === 'state') render();
+  });
+  setInterval(function () { W.send('ping'); setTimeout(link, 1500); }, 3000);
+  W.send('ping');
+
+  // Catch up with a spin started somewhere else (for example from the Interact fallback).
+  var m1 = W.meta();
+  if (W.spinActive(m1)) playSpin(m1.spin);
+  else if (m1.spin && !m1.winnerHidden && Date.now() - (m1.spin.t0 + m1.spin.dur) < m1.holdSecs * 1000) showWinner(m1.spin);
+  render();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(render);
+  startFeed();
+  setTimeout(link, 1500);
+  fetch('../version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); })
+    .then(function (v) { $('ver').textContent = 'Filthy Hits Stream Tools v' + v.version; }).catch(function () {});
+  W.watchForUpdates(function () { return playing; });
+})();

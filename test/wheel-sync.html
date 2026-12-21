@@ -1,0 +1,61 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>wheel sync test</title>
+<style>body{margin:0;background:#333;font:14px monospace;color:#fff}iframe{border:0;vertical-align:top}#out{white-space:pre;padding:8px}</style></head>
+<body>
+<iframe id="stage" src="../wheel/index.html" width="540" height="540"></iframe>
+<iframe id="panel" src="../wheel/panel.html" width="380" height="900"></iframe>
+<div id="out">RUNNING</div>
+<script>
+/* Drives the control panel and checks the on-stream wheel. Different frames = different documents,
+   same as an OBS dock and an OBS browser source on the same site. */
+localStorage.clear();
+var out = [], fails = 0;
+function ok(name, cond) { out.push((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fails++; }
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+window.onload = async function () {
+  await wait(1500);
+  var P = document.getElementById('panel').contentWindow, S = document.getElementById('stage').contentWindow;
+  var pd = P.document, sd = S.document;
+  ok('panel sees the stream wheel (ping/pong)', /connected/.test(pd.getElementById('linkText').textContent));
+  pd.getElementById('name').value = 'pokefan22, @MistyFan, ashK';
+  pd.getElementById('add').click();
+  await wait(400);
+  ok('3 added in panel', pd.getElementById('count').textContent === '3 on the wheel');
+  ok('stream wheel count updated', sd.getElementById('count').textContent === '3 on the wheel');
+  ok('stream shows join banner', !sd.getElementById('join').hidden && /on the wheel/.test(sd.getElementById('join').textContent));
+  pd.getElementById('name').value = 'POKEFAN22';
+  pd.getElementById('add').click();
+  await wait(300);
+  ok('duplicate skipped', pd.getElementById('count').textContent === '3 on the wheel' && /Skipped 1/.test(pd.getElementById('note').textContent));
+  pd.getElementById('spin').click();
+  await wait(300);
+  ok('panel spin button locked while spinning', pd.getElementById('spin').disabled);
+  await wait(6000);
+  var sw = sd.getElementById('winnerName').textContent, pw = pd.getElementById('winnerName').textContent;
+  ok('stream shows winner', !sd.getElementById('winner').hidden && sw.length > 0);
+  ok('panel shows same winner (' + pw + ')', pw === sw);
+  ok('winner removed: 2 left on stream', sd.getElementById('count').textContent === '2 on the wheel');
+  var G = P.FHWheel.giveaway();
+  var winnerKey = G.s.winners[0].key;
+  ok('winner landed under the pointer', G.s.entries.every(function (e) { return e.key !== winnerKey; }));
+  pd.getElementById('name').value = sw;
+  pd.getElementById('add').click();
+  await wait(300);
+  ok('past winner cannot re-enter', pd.getElementById('count').textContent === '2 on the wheel');
+  pd.getElementById('hideWinner').click();
+  await wait(300);
+  ok('hide winner clears it from stream', sd.getElementById('winner').hidden);
+  // reload the stream page mid-show: state survives
+  document.getElementById('stage').src = '../wheel/index.html?r=1';
+  await wait(1500);
+  sd = document.getElementById('stage').contentWindow.document;
+  ok('stream wheel keeps state after reload', sd.getElementById('count').textContent === '2 on the wheel');
+  // Interact fallback: spin from the stream page itself, panel follows
+  sd.getElementById('wheel').click();
+  await wait(6200);
+  ok('Interact spin: panel follows', !pd.getElementById('winner').hidden && pd.getElementById('count').textContent === '1 on the wheel');
+  out.push(fails ? 'FAILED ' + fails : 'ALL WHEEL SYNC CHECKS PASSED');
+  document.getElementById('out').textContent = out.join('\n');
+};
+</script>
+</body></html>
