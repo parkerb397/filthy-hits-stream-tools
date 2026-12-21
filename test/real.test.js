@@ -11,14 +11,16 @@ let sharp;
 try { sharp = require(path.join(__dirname, '..', 'tools', 'card-art-build', 'node_modules', 'sharp')); }
 catch (e) { sharp = require(path.join(__dirname, '..', '..', '..', '..', 'tools', 'card-art-build', 'node_modules', 'sharp')); }
 const ArtHash = require('../lib/art-hash.js');
+const argD = process.argv.indexOf('--dir'), FIXDIR = argD > 0 ? process.argv[argD + 1] : 'fixtures';   // v4.0: --dir fixtures-alt
 const ROOT = path.join(__dirname, '..');
 const idx = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'cards.json'), 'utf8'));
 const buf = fs.readFileSync(path.join(ROOT, 'data', 'art.bin'));
 const table = new Uint32Array(buf.buffer, buf.byteOffset, buf.length / 4);
 const ids = [], names = []; idx.sets.forEach(s => s.cards.forEach(c => { ids.push(s.id + '-' + c[0]); names.push(c[1]); }));
 // Same as the phone: a reprint of the same art (same name, close fingerprint) is one group, not a rival.
-const sameArt = (i, j) => names[i] === names[j] && ArtHash.between(table, i, j) <= ArtHash.LOCK.reprint;
-const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'list.json'), 'utf8')).filter(f => !f.slab);
+// v4.0: exactly the phone rule (tools/scanner.js artLook): same name OR the other-language printing, close fingerprint.
+const isJa = i => ids[i].startsWith('ja-'), sameArt = (i, j) => (names[i] === names[j] || isJa(i) !== isJa(j)) && ArtHash.between(table, i, j) <= ArtHash.LOCK.reprint;
+const list = JSON.parse(fs.readFileSync(path.join(__dirname, FIXDIR, 'list.json'), 'utf8')).filter(f => !f.slab);
 const argN = process.argv.indexOf('--n'), PER = argN > 0 ? +process.argv[argN + 1] : 3;
 
 function rng(seed) { let s = (seed * 2654435761) >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
@@ -129,6 +131,7 @@ function oldSearch(raw) {
   return ArtHash.searchMany(table, fps, 8);
 }
 const CAL = { right: [], wrong: [] };
+const LIK = { right: 0, wrong: 0, empty: 0 };
 function verdict(hits) {              // the phone's lock rule (shared code): close AND clearly ahead of any different card
   const J = ArtHash.judge(table, hits, sameArt);
   if (!J.best) return { lock: false };
@@ -137,13 +140,13 @@ function verdict(hits) {              // the phone's lock rule (shared code): cl
 
 (async () => {
   const cards = [];
-  for (const f of list) cards.push(await loadRaw(path.join(__dirname, 'fixtures', f.file)));
+  for (const f of list) cards.push(await loadRaw(path.join(__dirname, FIXDIR, f.file)));
   for (const hard of [false, true]) {
     const R = { old: { lock: 0, wrong: 0, first: 0 }, new: { lock: 0, wrong: 0, first: 0, ms: [], tries: [] } };
     let n = 0, negLocks = { old: 0, new: 0 }; const notes = [];
     for (let k = 0; k < list.length; k++) for (let v = 0; v < PER; v++) {
       const r = rng(1000 * k + v + (hard ? 77 : 1));
-      const bg = r() < 0.5 ? await loadRaw(path.join(__dirname, 'fixtures', list[(k + 5 + v) % list.length].file), { w: Math.round(FW * SS * 0.9), h: Math.round(FH * SS * 0.9), blur: 5 }) : null;
+      const bg = r() < 0.5 ? await loadRaw(path.join(__dirname, FIXDIR, list[(k + 5 + v) % list.length].file), { w: Math.round(FW * SS * 0.9), h: Math.round(FH * SS * 0.9), blur: 5 }) : null;
       const fr = await makeFrame(cards[k], bg, r, hard);
       n++;
       const okId = list[k].id;
@@ -160,6 +163,10 @@ function verdict(hits) {              // the phone's lock rule (shared code): cl
           if (rh) CAL.right.push(rh.d); if (wh) CAL.wrong.push(wh.d);
         }
         if (hits[0] && ids[hits[0].i] === okId) R[which].first++;
+        if (which === 'new' && V.J && V.J.conf === 'likely') {   // v4.0: how trustworthy is a "likely" art match?
+          const okL = ids[V.J.best.i] === okId || hits.some(h => V.same(h) && ids[h.i] === okId);
+          LIK[okL ? 'right' : 'wrong']++;
+        }
         if (V.lock) {
           R[which].lock++;
           const ok = ids[V.b.i] === okId || hits.some(h => V.same(h) && ids[h.i] === okId);
@@ -172,6 +179,7 @@ function verdict(hits) {              // the phone's lock rule (shared code): cl
       const fr = await makeFrame(null, null, r, hard);
       if (verdict(oldSearch(fr.raw)).lock) negLocks.old++;
       const nh = ArtHash.scanFrame(table, fr.raw, FW, FH, guide).hits, nv = verdict(nh);
+      if (nv.J && nv.J.conf === 'likely') LIK.empty++;
       if (nh[0]) CAL.wrong.push(nh[0].d);
       if (nv.lock) { negLocks.new++; notes.push('new WRONG LOCK on EMPTY frame -> ' + ids[nv.b.i] + ' d=' + nv.b.d + ' dA=' + nv.b.dA + ' dB=' + nv.b.dB); }
     }
@@ -183,6 +191,8 @@ function verdict(hits) {              // the phone's lock rule (shared code): cl
     else notes.filter(x => /WRONG/.test(x)).forEach(x => console.log('   ' + x));
     const q = (a, p) => { a = a.slice().sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(a.length * p))]; };
     console.log(`  calibration: right-card d p50 ${q(CAL.right, 0.5)} p80 ${q(CAL.right, 0.8)} | closest wrong d p1 ${q(CAL.wrong, 0.01)} p5 ${q(CAL.wrong, 0.05)} p50 ${q(CAL.wrong, 0.5)}`);
+    console.log(`  likely (not sure) matches: right ${LIK.right}, WRONG ${LIK.wrong}, on empty frames ${LIK.empty}`);
+    LIK.right = 0; LIK.wrong = 0; LIK.empty = 0;
     CAL.right = []; CAL.wrong = [];
   }
 })().catch(e => { console.error(e); process.exit(1); });

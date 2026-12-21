@@ -33,7 +33,8 @@ t('noise text gives no confident match', () => {
 t('PSA slab label', () => {
   const r = Card.matchSlab('2023 POKEMON MEW EN-151\n#199 CHARIZARD ex\nSPECIAL ILLUSTRATION RARE\nGEM MT 10\n84512345');
   assert.strictEqual(id(r), 'sv03.5-199', JSON.stringify(r.ranked.slice(0, 3).map(x => [Card.cardId(x.card), x.score])));
-  assert.strictEqual(r.slab.grader, null); assert.strictEqual(r.slab.grade, '10'); assert.strictEqual(r.slab.cert, '84512345');
+  // v3.9 on purpose: "GEM MT" is PSA's own wording (PSA's logo is a picture, so the word is often unread) -> PSA.
+  assert.strictEqual(r.slab.grader, 'PSA'); assert.strictEqual(r.slab.grade, '10'); assert.strictEqual(r.slab.cert, '84512345');
 });
 t('CGC slab label with grader', () => {
   const r = Card.matchSlab('CGC Pristine 10\nUmbreon VMAX\nPokemon Evolving Skies 215/203\n2021 4123456789');

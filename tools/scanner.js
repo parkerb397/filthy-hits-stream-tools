@@ -190,6 +190,7 @@
     if ((m = t.match(/cgccards\.com\/certlookup\/(\d{6,14})/i))) return { grader: 'CGC', cert: m[1] };
     if ((m = t.match(/beckett\.com\D*(\d{7,12})/i))) return { grader: 'BGS', cert: m[1] };
     if ((m = t.match(/tag(?:grading)?\.com\/(?:.*\/)?([A-Z0-9]{6,14})\/?$/i))) return { grader: 'TAG', cert: m[1].toUpperCase() };
+    if ((m = t.match(/gosgc\.com\D*(\d{7,12})/i))) return { grader: 'SGC', cert: m[1] };     // v4.0: SGC labels
     if ((m = t.match(/^(\d{7,12})$/))) return { grader: null, cert: m[1] };
     if ((m = t.match(/(?:^|\D)(\d{7,12})(?:\D|$)/))) return { grader: null, cert: m[1] };
     return null;
@@ -869,7 +870,11 @@
       if (art && art.conf !== 'weak') {
         var aid = CardCore.cardId(art.card);
         if (S.artAgree.id === aid) S.artAgree.n++; else S.artAgree = { id: aid, n: 1 };
-        if (art.conf === 'sure' && (art.instant || S.artAgree.n >= 2)) {
+        // v4.0: a "likely" match (close, clear of rivals, but short of "sure") also locks once 3 reads agree with no
+        // other card read in between (unclear frames don't count either way; a new card resets it).
+        // Measured on the real-phone stress test (552 frames): likely matches were right 39 times, wrong once,
+        // never on an empty frame; needing 3 agreeing reads keeps a one-off wrong match off the screen.
+        if ((art.conf === 'sure' && (art.instant || S.artAgree.n >= 2)) || (art.conf === 'likely' && S.artAgree.n >= 3)) {
           var pick = pickFromGroup(art);
         }
         if (pick) {
@@ -1014,11 +1019,21 @@
       '<div><span>Grade</span><b>' + esc(g) + '</b></div>' + (slab.cert ? '<div><span>Cert</span><b>' + esc(slab.cert) + '</b></div>' : '') + pop +
       '</div>' + (link ? '<a class="pop-link" href="' + esc(link) + '" target="_blank" rel="noopener">Pop report</a>' : '') + '</div>';
   }
-  // v3.9: 2-3 short facts, random each scan, never the lines shown on the last few cards. All local, no network.
-  function factsHtml(c, slab, details) {
+  // v4.0: 5-7 short facts per card. The first 5 are local (instant, offline); when the card's details load,
+  // addDetailFacts() appends card-specific ones (attacks, HP, artist, rarity...) up to 7. Lines never reshuffle.
+  function factsHtml(c, slab, details, n) {
     if (!window.FunFacts || !FunFacts.loaded()) return '<div class="quick-facts" id="ciFacts"></div>';
-    var list = FunFacts.pick(c, { slab: slab, details: details });
-    return '<div class="quick-facts" id="ciFacts">' + list.map(function (l) { return '<div>' + esc(l) + '</div>'; }).join('') + '</div>';
+    var list = FunFacts.pick(c, { slab: slab, details: details, n: n });
+    return '<div class="quick-facts" id="ciFacts"><div class="eyebrow">Talking points</div><ol>' +
+      list.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol></div>';
+  }
+  function addDetailFacts(c, d) {
+    var box = $('ciFacts'), ol = box && box.querySelector('ol');
+    if (!ol || !window.FunFacts || !FunFacts.more) return;
+    var have = Array.prototype.map.call(ol.children, function (li) { return li.textContent; });
+    FunFacts.more(c, d, have, FunFacts.MAX || 7).forEach(function (l) {
+      var li = document.createElement('li'); li.className = 'new'; li.textContent = l; ol.appendChild(li);
+    });
   }
   // v3.8: Japanese name reader. Only runs while a card with the same picture in English and Japanese is
   // waiting on its language; it looks for Japanese letters (kana/kanji) in the name strip.
@@ -1094,7 +1109,7 @@
       ' · #' + esc(c.localId) + '</div><h2>' + esc(c.name) + '</h2>' +
       (enName ? '<div class="en-name">' + esc(enName) + ' (English name)</div>' : '') +
       (badges ? '<div class="badges">' + badges + '</div>' : '') + '</div></div>' +
-      popHtml(slab) + factsHtml(c, slab, null) +
+      popHtml(slab) + factsHtml(c, slab, null, 5) +
       '<div class="price-mini" id="ciPrice">Ballpark price loading</div>' +
       // v3.9: eBay sold / graded price / pop search links taken off the card view for Scott (linksHtml kept below).
       altsHtml(group && group.length > 1 ? { ranked: group.map(function (g) { return { card: g }; }).concat((res && res.ranked) || []) } : res, id);
@@ -1105,7 +1120,8 @@
     var still = function () { return S.shownId === id; };
     CardCore.getCard(id).then(function (d) {
       if (!still()) return;
-      fillPrice(d);                                  // the price call was already made per card; facts stay local
+      fillPrice(d);
+      addDetailFacts(c, d);                          // v4.0: top the talking points up to 7 with this card's own details
     }).catch(function () {
       if (!still()) return;
       $('ciPrice').textContent = 'More details need Wi-Fi';
@@ -1170,7 +1186,8 @@
       seen[k] = true; list.push(x.card);
     });
     if (!list.length) return '';
-    return '<div class="alts"><div class="eyebrow">Wrong card? Tap the right one</div><div class="alt-row">' + tiles(list) + '</div></div>';
+    // v4.0: folded away until someone needs it (less clutter under the talking points)
+    return '<details class="alts"><summary>Wrong card? Pick the right one</summary><div class="alt-row">' + tiles(list) + '</div></details>';
   }
   function tiles(list) {
     return list.map(function (c) {

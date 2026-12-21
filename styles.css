@@ -85,7 +85,7 @@ main{flex:1;min-height:0;position:relative}
 .lenses{position:absolute;right:10px;top:44%;transform:translateY(-50%);display:flex;flex-direction:column;gap:4px;padding:4px;border-radius:999px;
   background:rgba(7,19,23,.72);border:1px solid var(--line2);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 .lenses[hidden]{display:none}
-.lenses button{min-width:48px;height:40px;padding:0 10px;border-radius:999px;font-family:var(--sans);font-weight:700;font-size:.9rem;
+.lenses button{min-width:42px;height:34px;padding:0 8px;border-radius:999px;font-family:var(--sans);font-weight:700;font-size:.82rem;
   color:var(--text);font-variant-numeric:tabular-nums}
 .lenses button[hidden]{display:none}
 .lenses button.on{background:var(--orange);color:#1c1204}
@@ -108,8 +108,9 @@ main{flex:1;min-height:0;position:relative}
   padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--muted)}
 .badge.grade{border-color:var(--orange);color:var(--orange)}
 .badge.maybe{border-color:var(--teal);color:var(--teal-hi)}
-.badge.lang-flip{background:transparent;cursor:pointer;border-color:var(--orange);color:var(--orange);font-size:.82rem;padding:6px 12px}
-.badge.lang-flip:active{background:var(--orange);color:#071317}
+/* v4.0: language switch is a quiet text link, not a big button */
+.badge.lang-flip{background:transparent;cursor:pointer;border:0;color:var(--muted);font-size:.74rem;padding:6px 0;text-decoration:underline;text-underline-offset:3px}
+.badge.lang-flip:active{color:var(--orange)}
 .en-name{color:var(--teal-hi);font-weight:700;margin-top:2px}
 .price-main{margin:16px 0 4px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding-top:14px;border-top:1px solid var(--line)}
 .price-main b{font-family:var(--display);font-weight:400;font-size:3.2rem;line-height:1;color:var(--orange);font-variant-numeric:tabular-nums}
@@ -146,8 +147,12 @@ main{flex:1;min-height:0;position:relative}
   color:var(--text);border-radius:12px;font-family:var(--sub);font-style:italic;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
   text-decoration:none;font-size:.88rem;background:var(--surface)}
 .links a.key{border-color:var(--teal);color:var(--teal-hi)}
-.alts{margin-top:14px}
-.alts .eyebrow{margin-bottom:8px}
+/* v4.0: "wrong card?" picker folded away until it's needed */
+.alts{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+.alts summary{list-style:none;cursor:pointer;min-height:44px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line2);
+  border-radius:10px;color:var(--muted);font-family:var(--sub);font-style:italic;letter-spacing:.1em;text-transform:uppercase;font-size:.85rem}
+.alts summary::-webkit-details-marker{display:none}
+.alts[open] summary{margin-bottom:10px;color:var(--teal-hi);border-color:var(--teal)}
 .alt-row{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}
 .alt-row button{flex:0 0 96px;display:flex;flex-direction:column;gap:4px;align-items:center;padding:6px;border:1px solid var(--line);
   border-radius:10px;background:var(--bg2);font-size:.75rem;color:var(--muted);text-align:center;line-height:1.2}
@@ -233,8 +238,16 @@ body.one-tool .toast{bottom:calc(env(safe-area-inset-bottom) + 76px)}
 
 
 /* v3.9: short random facts (one line each) + POP block for slabs only */
-.quick-facts{display:flex;flex-direction:column;gap:6px;margin:12px 0 4px}
-.quick-facts div{font-size:1rem;line-height:1.3;color:var(--text);padding:7px 10px;background:var(--bg2);border-left:3px solid var(--orange);border-radius:4px}
+/* v4.0: 5-7 numbered talking points, big and easy to read off the phone mid-stream */
+.quick-facts{margin:14px 0 4px}
+.quick-facts .eyebrow{margin-bottom:8px}
+.quick-facts ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;counter-reset:fact}
+.quick-facts li{counter-increment:fact;position:relative;font-size:1.05rem;line-height:1.3;color:var(--text);padding:8px 10px 8px 40px;
+  background:var(--bg2);border-radius:8px;overflow-wrap:anywhere}
+.quick-facts li::before{content:counter(fact);position:absolute;left:10px;top:8px;width:20px;height:20px;border-radius:50%;
+  background:var(--orange);color:#1c1204;font:700 .75rem/20px var(--sans);text-align:center}
+.quick-facts li.new{animation:factIn .4s ease-out}
+@keyframes factIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 .pop{margin-top:12px}
 .pop .facts{margin:6px 0 8px}
 .pop-link{display:flex;align-items:center;justify-content:center;min-height:48px;border:1px solid var(--teal);color:var(--teal-hi);border-radius:8px;text-decoration:none;font-weight:600}

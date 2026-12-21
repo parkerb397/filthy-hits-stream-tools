@@ -17,7 +17,8 @@ const idx = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'cards.json'), 'u
 const buf = fs.readFileSync(path.join(ROOT, 'data', 'art.bin'));
 const table = new Uint32Array(buf.buffer, buf.byteOffset, buf.length / 4);
 const ids = [], names = []; idx.sets.forEach(s => s.cards.forEach(c => { ids.push(s.id + '-' + c[0]); names.push(c[1]); }));
-const sameArt = (i, j) => names[i] === names[j] && ArtHash.between(table, i, j) <= ArtHash.LOCK.reprint;
+// v4.0: exactly the phone rule (tools/scanner.js artLook): same name OR the other-language printing, close fingerprint.
+const isJa = i => ids[i].startsWith('ja-'), sameArt = (i, j) => (names[i] === names[j] || isJa(i) !== isJa(j)) && ArtHash.between(table, i, j) <= ArtHash.LOCK.reprint;
 const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'list.json'), 'utf8')).filter(f => !f.slab);
 const argN = process.argv.indexOf('--n'), PER = argN > 0 ? +process.argv[argN + 1] : 3;
 
