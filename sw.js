@@ -1,9 +1,9 @@
 /* Offline shell: the app opens even on bad Wi-Fi. Card prices always come live from the network.
  * Network first for the app's own files, so every update shows up on the next launch by itself. */
-var CACHE = 'fh-tools-4.0.0';
+var CACHE = 'fh-tools-4.1.0';
 var LIBS = 'fh-libs-v1';   // the text reader's files from the CDN: versioned URLs, so they never need re-downloading
 var SHELL = ['./', './index.html', './styles.css', './app.js', './lib/card-core.js', './lib/art-hash.js', './lib/selling-points.js', './lib/fun-facts.js',
-  './tools/scanner.js', './lib/zxing/zxing-reader.js', './lib/zxing/zxing_reader.wasm', './data/cards.json', './data/art.bin', './data/dex.json', './manifest.webmanifest',
+  './tools/scanner.js', './lib/zxing/zxing-reader.js', './lib/zxing/zxing_reader.wasm', './data/cards.json', './data/art.bin', './data/dex.json', './data/ja-sets-en.json', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png'];
 var LIB_HOSTS = /^(cdn\.jsdelivr\.net|tessdata\.projectnaptha\.com)$/;
 

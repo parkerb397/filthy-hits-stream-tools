@@ -999,13 +999,43 @@
     S.shownId = 'label:' + L.key; S.shownLabel = L.key; S.lockedGen = S.gen; S.shownSlab = true; S.shownGroup = false;
     var name = L.name.toLowerCase().replace(/(^|[\s\-'])([a-z])/g, function (m, a, c) { return a + c.toUpperCase(); });
     var pseudo = { name: name, localId: L.number, set: { lang: L.lang || 'en', name: L.set || '', abbr: L.set || '', date: L.year ? L.year + '-01-01' : '' } };
-    var html = '<div class="ci-top"><div class="who"><div class="eyebrow">' + (L.lang === 'ja' ? 'Japanese · ' : '') + esc(L.set || 'Graded card') +
-      (L.year ? ' · ' + esc(L.year) : '') + '</div><h2>' + esc(name) + ' #' + esc(L.number) + '</h2>' +
+    var html = '<div class="ci-top"><div class="who"><div class="eyebrow">' + (L.lang === 'ja' ? 'Japanese card' : 'Graded card') +
+      '</div><h2>' + esc(name) + '</h2>' +
       (L.variety ? '<div class="en-name">' + esc(L.variety.toLowerCase()) + '</div>' : '') +
       '<div class="badges"><span class="badge maybe">Read from the label</span></div></div></div>' +
-      popHtml(slab) + factsHtml(pseudo, slab, null);
+      infoHtml(pseudo, { label: true }) + popHtml(slab) + factsHtml(pseudo, slab, null);
     var box = $('cardInfo');
     box.innerHTML = html; box.scrollTop = 0;
+  }
+  // v4.1: the same fixed sections on every card, all in English: Set, Card #, Released, Artist, Rarity.
+  // Set / number / date are local (instant); Artist and Rarity fill in when the card's details load.
+  function infoHtml(c, opts) {
+    opts = opts || {};
+    var F = window.FunFacts, set = c.set || {};
+    var sName = F ? F.setName(set) : set.name, rel = F ? F.released(set) : '', yr = String(set.date || '').slice(0, 4);
+    var num = parseInt(c.localId, 10), of = set.off && num ? ' of ' + set.off : '';
+    var later = opts.label ? 'Not on the label' : 'Loading';
+    var cell = function (k, v, id, cls) {
+      return '<div' + (cls ? ' class="' + cls + '"' : '') + '><span>' + k + '</span><b' + (id ? ' id="' + id + '"' : '') + '>' + v + '</b></div>';
+    };
+    return '<div class="facts big info" id="ciInfo">' +
+      cell('Set', esc(sName || 'Unknown set'), null, 'wide') +
+      cell('Card #', esc((c.localId || '?') + of)) +
+      cell(rel ? 'Released' : 'Year', esc(rel || yr || 'Unknown')) +
+      cell('Artist', later, 'ciArtist', 'wide') +
+      cell('Rarity', later, 'ciRarity', 'wide') +
+      '</div>';
+  }
+  function fillInfo(d) {
+    var F = window.FunFacts, a = $('ciArtist'), r = $('ciRarity');
+    if (a) a.textContent = d && d.illustrator && (!F || F.english(d.illustrator)) ? d.illustrator : 'Not listed';
+    if (r) {
+      var rn = d && F ? F.rarityName(d.rarity) : (d && d.rarity) || '', note = F ? F.rarityNote(rn) : '';
+      r.innerHTML = esc(rn || 'Not listed') + (note ? '<em>' + esc(note) + '</em>' : '');
+    }
+  }
+  function infoOffline() {
+    ['ciArtist', 'ciRarity'].forEach(function (k) { var el = $(k); if (el && el.textContent === 'Loading') el.textContent = 'Needs Wi-Fi'; });
   }
   // v3.9 POP section: only for slabs. PSA's population needs their login/API, so without a saved PSA token this
   // shows grade + cert and a one-tap link to PSA's own cert page, where the pop is listed.
@@ -1024,7 +1054,7 @@
   function factsHtml(c, slab, details, n) {
     if (!window.FunFacts || !FunFacts.loaded()) return '<div class="quick-facts" id="ciFacts"></div>';
     var list = FunFacts.pick(c, { slab: slab, details: details, n: n });
-    return '<div class="quick-facts" id="ciFacts"><div class="eyebrow">Talking points</div><ol>' +
+    return '<div class="quick-facts" id="ciFacts"><div class="eyebrow">Random facts</div><ol>' +
       list.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol></div>';
   }
   function addDetailFacts(c, d) {
@@ -1097,19 +1127,19 @@
     var la = S.lastArt, pool = la && la.group && la.group.indexOf(c) >= 0 ? la.group : (S.twinPool && S.twinPool.indexOf(c) >= 0 ? S.twinPool : null);
     S.twinPool = pool;
     var otherLang = c.set.lang === 'ja' ? 'en' : 'ja', twin = pool && twinIn(c, otherLang, pool);
-    // v3.9: the English name comes from the local Pokedex (or the twin, or the slab label), never the network.
-    var enName = c.set.lang === 'ja' ? ((twin && twin.name) || (window.FunFacts && FunFacts.englishName(c)) ||
-      (slab && slab.labelName ? slab.labelName.charAt(0) + slab.labelName.slice(1).toLowerCase() : null)) : null;
+    // v4.1: the headline is always English. Japanese cards: the English twin's name, else the local Pokedex
+    // ("Charizard ex"), else the slab label, else the name spelled out in English letters. Never Japanese text.
+    var isJa = c.set.lang === 'ja';
+    var title = isJa ? ((window.FunFacts && FunFacts.englishCardName(c, twin && twin.name)) ||
+      (slab && slab.labelName ? slab.labelName.charAt(0) + slab.labelName.slice(1).toLowerCase() : null) ||
+      cap1(CardCore.romaji(c.name).toLowerCase()) || 'Japanese card') : c.name;
     if (twin) badges += '<button class="badge lang-flip" data-id="' + esc(CardCore.cardId(twin)) + '">' +
-      (c.set.lang === 'ja' ? 'JP card · switch to English' : 'EN card · switch to Japanese') + '</button>';
-    var year = String(c.set.date || '').slice(0, 4);
+      (isJa ? 'Switch to the English printing' : 'Switch to the Japanese printing') + '</button>';
     S.shownLabel = null;
     var html = '<div class="ci-top">' + (img ? '<img src="' + esc(img) + '" alt="">' : '') +
-      '<div class="who"><div class="eyebrow">' + (c.set.lang === 'ja' ? 'Japanese · ' + esc(c.set.abbr || c.set.name) : esc(c.set.name)) + (year ? ' · ' + esc(year) : '') +
-      ' · #' + esc(c.localId) + '</div><h2>' + esc(c.name) + '</h2>' +
-      (enName ? '<div class="en-name">' + esc(enName) + ' (English name)</div>' : '') +
+      '<div class="who"><div class="eyebrow">' + (isJa ? 'Japanese card' : 'English card') + '</div><h2>' + esc(title) + '</h2>' +
       (badges ? '<div class="badges">' + badges + '</div>' : '') + '</div></div>' +
-      popHtml(slab) + factsHtml(c, slab, null, 5) +
+      infoHtml(c) + popHtml(slab) + factsHtml(c, slab, null, 5) +
       '<div class="price-mini" id="ciPrice">Ballpark price loading</div>' +
       // v3.9: eBay sold / graded price / pop search links taken off the card view for Scott (linksHtml kept below).
       altsHtml(group && group.length > 1 ? { ranked: group.map(function (g) { return { card: g }; }).concat((res && res.ranked) || []) } : res, id);
@@ -1120,10 +1150,12 @@
     var still = function () { return S.shownId === id; };
     CardCore.getCard(id).then(function (d) {
       if (!still()) return;
+      fillInfo(d);
       fillPrice(d);
-      addDetailFacts(c, d);                          // v4.0: top the talking points up to 7 with this card's own details
+      addDetailFacts(c, d);                          // v4.0: top the random facts up to 7 with this card's own details
     }).catch(function () {
       if (!still()) return;
+      infoOffline();
       $('ciPrice').textContent = 'More details need Wi-Fi';
     });
   }
@@ -1193,7 +1225,7 @@
     return list.map(function (c) {
       var img = CardCore.indexImage(c, 'low');
       return '<button data-id="' + esc(CardCore.cardId(c)) + '">' + (img ? '<img loading="lazy" src="' + esc(img) + '" alt="">' : '') +
-        '<span>' + esc(c.set.name) + '<br>#' + esc(c.localId) + '</span></button>';
+        '<span>' + esc(window.FunFacts ? FunFacts.setName(c.set) : c.set.name) + '<br>#' + esc(c.localId) + '</span></button>';
     }).join('');
   }
   function byId(id) {

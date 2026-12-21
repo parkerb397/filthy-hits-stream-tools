@@ -251,3 +251,11 @@ body.one-tool .toast{bottom:calc(env(safe-area-inset-bottom) + 76px)}
 .pop{margin-top:12px}
 .pop .facts{margin:6px 0 8px}
 .pop-link{display:flex;align-items:center;justify-content:center;min-height:48px;border:1px solid var(--teal);color:var(--teal-hi);border-radius:8px;text-decoration:none;font-weight:600}
+
+/* v4.1: fixed card sections (Set, Card #, Released, Artist, Rarity), same order on every card, then Random facts */
+.facts.info{margin-top:14px}
+.facts.info .wide{grid-column:1 / -1}
+.facts.info b{overflow-wrap:anywhere}
+.facts.info b em{display:block;font-style:normal;font-size:.88rem;font-weight:400;color:var(--muted);margin-top:3px}
+.quick-facts{margin-top:16px}
+.pop .facts{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}

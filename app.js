@@ -5,7 +5,7 @@
  */
 (function () {
   'use strict';
-  var VERSION = '4.0.0';   // keep in sync with version.json and sw.js
+  var VERSION = '4.1.0';   // keep in sync with version.json and sw.js
   var tools = [];
   var current = null;
   var settingsKey = 'fh.settings.v1';
@@ -27,6 +27,10 @@
     // v3.9: local Pokedex for the on-screen facts (cached by the service worker; no per-scan calls).
     dex: fetch('data/dex.json').then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) { if (j && window.FunFacts) window.FunFacts.load(j); return j; }).catch(function () { return null; }),
+
+    // v4.1: English names for Japanese sets (Limitless TCG translations), so every card reads in English.
+    jaSets: fetch('data/ja-sets-en.json').then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { if (j && window.FunFacts) window.FunFacts.loadSets(j); return j; }).catch(function () { return null; }),
 
     saveSettings: function () { localStorage.setItem(settingsKey, JSON.stringify(FH.settings)); },
 
