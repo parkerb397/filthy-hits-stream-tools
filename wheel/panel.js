@@ -143,9 +143,9 @@
     var m = W.meta(), url = (m.feedUrl || '').trim();
     if (!url) { $('feedStatus').textContent = 'Auto-add is off. Add buyers by hand above.'; return; }
     var pull = function () {
-      fetch(url, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-        .then(function (json) {
-          var res = addNames(GiveawayCore.namesFromFeed(json), 'feed');
+      fetch(url, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+        .then(function (text) {
+          var res = addNames(GiveawayCore.namesFromText(text), 'feed');
           if (res.added.length) added({ added: res.added, skipped: [] }, 'New buyers');
           $('feedStatus').textContent = 'Auto-add is ON. Checked ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + '.';
         })

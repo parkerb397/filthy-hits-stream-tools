@@ -20,6 +20,13 @@ const t = async (name, fn) => { await fn(); pass++; console.log('PASS', name); }
     assert.strictEqual(w.name, 'b'); assert.strictEqual(g.s.entries.length, 2);
     const r = g.add('B'); assert.strictEqual(r.ok, false); assert.strictEqual(r.reason, 'already-won');
   });
+  await t('feed text: JSON, sheet CSV with header, plain list', () => {
+    const { namesFromText } = require('../lib/giveaway-core.js');
+    assert.deepStrictEqual(namesFromText('{"buyers":[{"username":"a1"},"b2"]}'), ['a1', 'b2']);
+    assert.deepStrictEqual(namesFromText('Order,Buyer,Platform\n1001,pokefan22,eBay\n1002,"@MistyFan",TikTok\n'), ['pokefan22', '@MistyFan']);
+    assert.deepStrictEqual(namesFromText('ash\nmisty\n\n'), ['ash', 'misty']);
+    assert.deepStrictEqual(namesFromText(''), []);
+  });
   await t('previous buyer cannot re-enter after wheel cleared', () => {
     const g = new Giveaway(); g.add('mike'); g.clearWheel();
     assert.strictEqual(g.add('Mike').ok, false);

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Giveaway Wheel - OBS setup</title>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Roboto+Condensed:ital,wght@0,600;1,600&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  body{margin:0;background:#071317;color:#e9eeed;font:17px/1.55 Roboto,"Segoe UI",sans-serif}
+  main{max-width:760px;margin:0 auto;padding:36px 22px 60px}
+  h1{font-family:Anton,Impact,sans-serif;font-weight:400;text-transform:uppercase;font-size:2.4rem;letter-spacing:.02em;margin:0}
+  h1 span{color:#FFBD65}
+  .lead{color:#8fa3a5;margin:6px 0 28px}
+  h2{font-family:"Roboto Condensed",sans-serif;font-style:italic;font-weight:600;font-size:.9rem;letter-spacing:.18em;text-transform:uppercase;color:#2ec4c4;margin:34px 0 10px}
+  ol{padding-left:22px;margin:0}
+  li{margin:9px 0}
+  b{color:#fff}
+  .copy{display:flex;gap:8px;margin:8px 0 4px}
+  .copy input{flex:1;min-width:0;background:#0b1c21;color:#e9eeed;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:10px 12px;font:15px ui-monospace,Menlo,monospace}
+  .copy button{background:#FFBD65;color:#1c1204;border:0;border-radius:10px;padding:0 16px;font:600 italic .95rem "Roboto Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
+  .box{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:16px 18px;margin-top:12px}
+  .muted{color:#8fa3a5}
+  a{color:#2ec4c4}
+</style>
+</head>
+<body>
+<main>
+  <h1>Giveaway Wheel <span>in OBS</span></h1>
+  <p class="lead">Two pieces. The <b>wheel</b> goes on stream. The <b>control panel</b> docks inside OBS where only you can see it. They talk to each other by themselves.</p>
+
+  <h2>1. Put the wheel on stream</h2>
+  <ol>
+    <li>In OBS, under <b>Sources</b>, click <b>+</b> and pick <b>Browser</b>. Name it <b>Giveaway Wheel</b>.</li>
+    <li>Paste this as the URL:
+      <div class="copy"><input readonly id="u1"><button data-copy="u1">Copy</button></div></li>
+    <li>Set <b>Width 1080</b> and <b>Height 1080</b>. Click OK. The background is see-through.</li>
+    <li>Drag and resize it where you want it on screen.</li>
+  </ol>
+
+  <h2>2. Dock the control panel</h2>
+  <ol>
+    <li>Top menu: <b>Docks</b> &gt; <b>Custom Browser Docks</b>.</li>
+    <li>Dock name: <b>Giveaway Wheel</b>. URL:
+      <div class="copy"><input readonly id="u2"><button data-copy="u2">Copy</button></div></li>
+    <li>Click <b>Apply</b>, then close. Drag the new panel next to your preview. OBS remembers it.</li>
+    <li>The top of the panel should say <b>Stream wheel connected</b> with a green dot.</li>
+  </ol>
+
+  <h2>3. Running a giveaway</h2>
+  <ol>
+    <li>Buyers get added automatically (see step 4), or type a name in the panel and press <b>Add</b>. Paste several at once with commas.</li>
+    <li>Press <b>Spin</b>. The wheel spins on stream, the winner pops up, and they're taken off the wheel.</li>
+    <li>Anyone who was ever entered can never be added again. No duplicates, ever.</li>
+    <li>Spun by mistake? Press <b>Undo</b>. Typo? <b>Remove</b> next to the name.</li>
+    <li>Viewers never see the buttons, only the wheel, the winner, and a "name is on the wheel" banner.</li>
+  </ol>
+
+  <h2>4. Automatic buyers from eBay and TikTok</h2>
+  <div class="box">
+    <p>In the panel, open <b>Settings</b> and paste a <b>Buyer feed link</b>. The panel checks it every 15 seconds and adds any new names, skipping anyone entered before.</p>
+    <p class="muted">The link can be a JSON list, or a Google Sheet published as CSV (File &gt; Share &gt; Publish to web &gt; CSV) with a column named <b>Buyer</b>. Getting eBay and TikTok orders into that sheet needs the shop's order access, which we set up with Michael.</p>
+  </div>
+
+  <h2>Shortcut: import the ready-made scene</h2>
+  <div class="box">
+    <p>Instead of step 1: download <a id="dl" download>this scene file</a>, then in OBS go to <b>Scene Collection</b> &gt; <b>Import</b>, pick the file, and switch to <b>Filthy Hits Giveaway</b>. The wheel is already placed. Step 2 is still needed.</p>
+  </div>
+
+  <h2>Good to know</h2>
+  <ol class="muted">
+    <li>Updates land by themselves. No need to touch OBS when the wheel gets a new feature.</li>
+    <li>The wheel remembers everything (who's on, past buyers) even after OBS closes.</li>
+    <li>If the panel ever says "not found": make sure the Giveaway Wheel source is in the current scene, then right-click it &gt; <b>Refresh</b>.</li>
+    <li>Backup way to spin: right-click the wheel source &gt; <b>Interact</b>, then click the wheel.</li>
+  </ol>
+</main>
+<script>
+  var base = location.href.replace(/setup\.html.*$/, '');
+  document.getElementById('u1').value = base;
+  document.getElementById('u2').value = base + 'panel.html';
+  document.getElementById('dl').href = base + '../obs/Filthy-Hits-Giveaway-Wheel.json';
+  document.querySelectorAll('[data-copy]').forEach(function (b) {
+    b.onclick = function () {
+      var i = document.getElementById(b.dataset.copy); i.select();
+      (navigator.clipboard ? navigator.clipboard.writeText(i.value) : Promise.reject()).catch(function () { document.execCommand('copy'); });
+      b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500);
+    };
+  });
+</script>
+</body>
+</html>

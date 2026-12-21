@@ -1,0 +1,81 @@
+{
+  "name": "Filthy Hits Giveaway",
+  "current_scene": "Filthy Hits Stream",
+  "current_program_scene": "Filthy Hits Stream",
+  "scene_order": [{ "name": "Filthy Hits Stream" }],
+  "current_transition": "Fade",
+  "transition_duration": 300,
+  "transitions": [],
+  "groups": [],
+  "quick_transitions": [],
+  "saved_projectors": [],
+  "preview_locked": false,
+  "scaling_enabled": false,
+  "scaling_level": 0,
+  "scaling_off_x": 0.0,
+  "scaling_off_y": 0.0,
+  "modules": {},
+  "sources": [
+    {
+      "id": "scene",
+      "versioned_id": "scene",
+      "name": "Filthy Hits Stream",
+      "uuid": "2fcea09a-5b3a-49c5-bcf2-2c26e5a32b42",
+      "enabled": true,
+      "flags": 0,
+      "mixers": 0,
+      "volume": 1.0,
+      "muted": false,
+      "settings": {
+        "custom_size": false,
+        "id_counter": 1,
+        "items": [
+          {
+            "name": "Giveaway Wheel",
+            "source_uuid": "6fd3c196-e3af-4c66-a0a0-3046d148be7f",
+            "visible": true,
+            "locked": false,
+            "rot": 0.0,
+            "align": 5,
+            "bounds_type": 0,
+            "bounds_align": 0,
+            "bounds": { "x": 0.0, "y": 0.0 },
+            "pos": { "x": 1340.0, "y": 500.0 },
+            "scale": { "x": 0.5, "y": 0.5 },
+            "crop_left": 0, "crop_top": 0, "crop_right": 0, "crop_bottom": 0,
+            "id": 1,
+            "group_item_backup": false,
+            "scale_filter": "disable",
+            "blend_method": "default",
+            "blend_type": "normal",
+            "show_transition": { "duration": 0 },
+            "hide_transition": { "duration": 0 },
+            "private_settings": {}
+          }
+        ]
+      }
+    },
+    {
+      "id": "browser_source",
+      "versioned_id": "browser_source",
+      "name": "Giveaway Wheel",
+      "uuid": "6fd3c196-e3af-4c66-a0a0-3046d148be7f",
+      "enabled": true,
+      "flags": 0,
+      "mixers": 255,
+      "monitoring_type": 0,
+      "volume": 1.0,
+      "muted": false,
+      "settings": {
+        "url": "https://parkerb397.github.io/filthy-hits-stream-tools/wheel/",
+        "width": 1080,
+        "height": 1080,
+        "fps_custom": false,
+        "reroute_audio": true,
+        "shutdown": false,
+        "restart_when_active": false,
+        "css": ""
+      }
+    }
+  ]
+}
