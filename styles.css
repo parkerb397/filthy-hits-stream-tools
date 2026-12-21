@@ -222,3 +222,10 @@ body.one-tool .toast{bottom:calc(env(safe-area-inset-bottom) + 76px)}
   .side{flex:1}
   .wheel-wrap{width:auto;height:100%;margin:0}
 }
+
+/* v3.5: tap the camera to make it look hard. A quick ring confirms the tap. */
+.cam{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.cam.tapped::after{content:"";position:absolute;inset:0;pointer-events:none;border:4px solid var(--orange);animation:camtap .7s ease-out forwards}
+@keyframes camtap{0%{opacity:1}100%{opacity:0}}
+.cam .tap-hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);padding:4px 12px;border-radius:99px;background:rgba(7,19,23,.72);
+  color:var(--muted,#8fa3a5);font-family:var(--sub);font-style:italic;font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;pointer-events:none;white-space:nowrap}

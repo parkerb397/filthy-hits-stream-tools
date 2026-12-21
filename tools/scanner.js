@@ -88,6 +88,199 @@
     return best ? { card: best.card, settled: true } : { card: art.card, settled: false };
   }
 
+  // ---------- slab barcodes (v3.5) ----------
+  // PSA, CGC, BGS and TAG labels carry a barcode or QR code holding the cert number. Reading it:
+  //  - proves it's a slab, so the scanner stops guessing "raw card or slab?" and reads it as a slab
+  //  - gives the cert number exactly (OCR on that tiny print is unreliable)
+  //  - a slab seen before is recognised instantly by its cert (remembered on this phone)
+  //  - with a free PSA API token (Settings), a PSA cert is looked up: card, year, grade and POP.
+  var CERT_KEY = 'fh.certmap.v1', PSA_KEY = 'fh.psa.token.v1';
+  var BC = { p: null, busy: false, last: 0, fails: 0 };
+  var FORMATS = ['QRCode', 'MicroQRCode', 'Code128', 'Code39', 'DataMatrix', 'PDF417', 'ITF'];
+  function certMap() { try { return JSON.parse(localStorage.getItem(CERT_KEY)) || {}; } catch (e) { return {}; } }
+  function rememberCert(cert, id) {
+    if (!cert || !id) return;
+    var m = certMap();
+    if (m[cert] === id) return;
+    m[cert] = id;
+    var keys = Object.keys(m);
+    if (keys.length > 3000) delete m[keys[0]];
+    try { localStorage.setItem(CERT_KEY, JSON.stringify(m)); } catch (e) { /* storage full is fine */ }
+  }
+  function barcodeReady() {
+    if (BC.p) return BC.p;
+    BC.p = loadScript('lib/zxing/zxing-reader.js').then(function () {
+      var base = new URL('lib/zxing/', location.href).href;
+      ZXingWASM.prepareZXingModule({ overrides: { locateFile: function (p, pre) { return /\.wasm$/.test(p) ? base + 'zxing_reader.wasm' : pre + p; } } });
+      return ZXingWASM;
+    });
+    BC.p.catch(function () { BC.p = null; });
+    return BC.p;
+  }
+  function parseCode(t) {
+    t = String(t || '').trim();
+    var m;
+    if ((m = t.match(/psacard\.com\/cert\/(\d{6,10})/i))) return { grader: 'PSA', cert: m[1] };
+    if ((m = t.match(/cgccards\.com\/certlookup\/(\d{6,14})/i))) return { grader: 'CGC', cert: m[1] };
+    if ((m = t.match(/beckett\.com\D*(\d{7,12})/i))) return { grader: 'BGS', cert: m[1] };
+    if ((m = t.match(/tag(?:grading)?\.com\/(?:.*\/)?([A-Z0-9]{6,14})\/?$/i))) return { grader: 'TAG', cert: m[1].toUpperCase() };
+    if ((m = t.match(/^(\d{7,12})$/))) return { grader: null, cert: m[1] };
+    if ((m = t.match(/(?:^|\D)(\d{7,12})(?:\D|$)/))) return { grader: null, cert: m[1] };
+    return null;
+  }
+  S.parseCode = parseCode;
+  // Crop the part of the frame where a label would be, at a resolution barcodes survive.
+  function codeCanvas(r, o) {
+    var v = $('cam'), vw = v.videoWidth, vh = v.videoHeight, R;
+    if (o) R = { x: o.x - o.w * 0.05, y: o.y - o.h * 0.04, w: o.w * 1.1, h: o.h * 0.4 };
+    else R = { x: r.x - r.w * 0.1, y: r.y - r.h * 0.12, w: r.w * 1.2, h: r.h * 0.75 };
+    R.x = Math.max(0, R.x); R.y = Math.max(0, R.y);
+    R.w = Math.min(vw - R.x, R.w); R.h = Math.min(vh - R.y, R.h);
+    if (R.w < 40 || R.h < 20) return null;
+    var k = Math.min(1.6, 1200 / R.w), c = codeCanvas.c || (codeCanvas.c = document.createElement('canvas'));
+    c.width = Math.round(R.w * k); c.height = Math.round(R.h * k);
+    var g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(v, R.x, R.y, R.w, R.h, 0, 0, c.width, c.height);
+    return g.getImageData(0, 0, c.width, c.height);
+  }
+  // One barcode look. Never blocks the artwork scan; resolves to the parsed code or null.
+  function barcodeLook(r, o, hard) {
+    if (BC.busy || (!hard && Date.now() - BC.last < 220)) return Promise.resolve(null);
+    var img = codeCanvas(r, o);
+    if (!img) return Promise.resolve(null);
+    BC.busy = true; BC.last = Date.now();
+    var gen = S.gen;
+    var read = barcodeReady().then(function (Z) {
+      return Z.readBarcodes(img, { formats: FORMATS, tryHarder: !!hard, tryRotate: true, tryInvert: !!hard, tryDownscale: true, maxNumberOfSymbols: 2 });
+    });
+    // Never let a slow or stuck barcode read hold up the scanner.
+    var cap = new Promise(function (res, rej) { setTimeout(function () { rej(new Error('barcode timeout')); }, hard ? 2500 : 1500); });
+    return Promise.race([read, cap]).then(function (list) {
+      var hit = null;
+      (list || []).forEach(function (b) { if (!hit && b.isValid) hit = parseCode(b.text); });
+      if (hit && gen === S.gen) gotCode(hit);
+      return hit;
+    }).catch(function (e) { BC.fails++; BC.err = String(e && e.message || e).slice(0, 120); return null; })
+      .then(function (x) { BC.busy = false; return x; });
+  }
+  function gotCode(hit) {
+    var fresh = S.slabInfo.cert !== hit.cert;
+    S.slabHint = true;
+    S.slabInfo.cert = hit.cert;
+    if (hit.grader) S.slabInfo.grader = hit.grader;
+    if (!fresh) return;
+    var known = certMap()[hit.cert], c = known && byId(known);
+    if (c) { S.lockThumb = S.lastThumbSafe(); S.movedOn = false; render(c, { slab: S.slabInfo }, 'sure'); status('Got it', 'locked'); return; }
+    if (S.shownId && S.phase === 'slab') { rememberCert(hit.cert, S.shownId); render(byId(S.shownId), { slab: S.slabInfo }, 'sure'); }
+    psaLookup(hit);
+  }
+  // PSA's public API (free account, ~100 lookups a day). Only used when a token is saved in Settings.
+  var psaMemo = {};
+  function psaLookup(hit) {
+    var token = localStorage.getItem(PSA_KEY);
+    if (!token || (hit.grader && hit.grader !== 'PSA') || !/^\d{7,10}$/.test(hit.cert)) return;
+    var gen = S.gen;
+    var p = psaMemo[hit.cert] || (psaMemo[hit.cert] = fetch('https://api.psacard.com/publicapi/cert/GetByCertNumber/' + hit.cert,
+      { headers: { Authorization: 'bearer ' + token } }).then(function (r) { if (!r.ok) throw new Error('PSA ' + r.status); return r.json(); }));
+    p.then(function (j) {
+      var P = j && j.PSACert;
+      if (!P || gen !== S.gen) return;
+      S.slabInfo.grader = 'PSA';
+      if (P.CardGrade) S.slabInfo.grade = String(P.CardGrade).replace(/^[A-Z\s-]*?(\d+(\.\d)?)$/, '$1');
+      S.slabInfo.gradeLabel = P.GradeDescription || S.slabInfo.gradeLabel;
+      if (P.TotalPopulation != null) S.slabInfo.pop = { at: P.TotalPopulation, higher: P.PopulationHigher };
+      var c = S.shownId ? byId(S.shownId) : psaToCard(P);
+      if (!c) return;
+      rememberCert(hit.cert, CardCore.cardId(c));
+      S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
+      render(c, { slab: S.slabInfo }, 'sure');
+      status('Got it', 'locked');
+    }).catch(function () { delete psaMemo[hit.cert]; });
+  }
+  // PSA label words ("CHARIZARD-HOLO", "POKEMON BASE SET", "4") back to a card in the index.
+  function psaToCard(P) {
+    var name = String(P.Subject || '').replace(/^(FA|SR|HR|UR|SIR|IR)\//i, '').replace(/-(HOLO|REV\.?\s*HOLO|REVERSE\s*HOLO|1ST\s*EDITION|SHADOWLESS).*$/i, '').trim();
+    var num = String(P.CardNumber || '').replace(/^#/, '');
+    var list = [];
+    try { list = CardCore.typedSearch(name, num); } catch (e) { return null; }
+    if (!list.length) return null;
+    var brand = String(P.Brand || '').toLowerCase(), year = String(P.Year || '');
+    var score = function (c) {
+      var s = 0, set = c.set.name.toLowerCase();
+      if (year && String(c.set.date || '').slice(0, 4) === year) s += 3;
+      set.split(/\s+/).forEach(function (w) { if (w.length > 2 && brand.indexOf(w) >= 0) s += 1; });
+      return s;
+    };
+    list.sort(function (a, b) { return score(b) - score(a); });
+    return list.length === 1 || score(list[0]) > score(list[1]) ? list[0] : null;
+  }
+
+  // ---------- tap to scan (v3.5) ----------
+  // Tapping the camera does a careful search: several frames, raw and slab, plus a hard barcode read.
+  // If nothing is certain, it shows the closest matches to tap instead of giving up.
+  function deepScan() {
+    if (S.deep) return;
+    if (!S.stream) { startCamera(); return; }
+    S.deep = true;
+    var box = $('camBox');
+    box.classList.remove('tapped'); void box.offsetWidth; box.classList.add('tapped');
+    status('Looking closely', 'reading');
+    var waitIdle = function (f) { if (S.busy) setTimeout(function () { waitIdle(f); }, 30); else f(); };
+    waitIdle(function () {
+      S.busy = true;
+      newObject(); S.lockThumb = null; S.shownId = null;
+      var best = null, votes = {}, n = 0, code = null;
+      var r0 = cardRect(), o0 = r0 && detect(r0);
+      var codeP = r0 ? barcodeLook(r0, o0, true).then(function (h) { code = h; }) : Promise.resolve();
+      function consider(a) {
+        if (!a) return;
+        var id = CardCore.cardId(a.card);
+        votes[id] = (votes[id] || 0) + 1;
+        if (!best || a.d < best.d) best = a;
+      }
+      function finish(win) {
+        codeP.then(function () {
+          S.busy = false; S.deep = false;
+          if (S.shownId) return;                 // the barcode memory or PSA already showed it
+          if (win) {
+            var pick = pickFromGroup(win);
+            S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
+            render(pick.card, { ranked: win.ranked, slab: S.slabHint ? S.slabInfo : null }, 'sure', { group: pick.settled ? null : win.group });
+            status('Got it', 'locked');
+          } else if (best) {
+            status('Tap the right card below', 'reading');
+            closest(best);
+          } else {
+            status('No card found. Fill the frame, then tap again.');
+          }
+        });
+      }
+      (function step() {
+        var r = cardRect();
+        if (!r || !$('cam').videoWidth) { finish(null); return; }
+        var o = detect(r);
+        try {
+          consider(artLook(r, o));
+          if (o) consider(artLook(r, slabCardBox(o)));
+          if (n % 2) consider(artLook(r, null));
+        } catch (e) { /* keep going */ }
+        n++;
+        var lead = best && CardCore.cardId(best.card);
+        if (best && (best.conf === 'sure' || (best.conf === 'likely' && votes[lead] >= 2))) { finish(best); return; }
+        if (n < 8) setTimeout(step, 80); else finish(best && best.conf === 'likely' ? best : null);
+      })();
+    });
+  }
+  function closest(best) {
+    var seen = {}, list = [];
+    [best.card].concat(best.group || []).concat((best.ranked || []).map(function (x) { return x.card; })).forEach(function (c) {
+      var k = CardCore.cardId(c);
+      if (!seen[k] && list.length < 9) { seen[k] = 1; list.push(c); }
+    });
+    FH.openSheet('Is it one of these?', '<p class="fine">Closest matches. Tap the right one, or close and tap the camera again.</p><div class="choices">' + tiles(list) + '</div>',
+      function (root) { bindAlts(root); });
+  }
+
   // ---------- text readers ----------
   function loadScript(src) {
     return new Promise(function (res, rej) {
@@ -311,6 +504,11 @@
             g.font = (li === 0 ? 'bold ' : '') + fsz + 'px Arial, Helvetica, sans-serif';
             g.fillText(t, x0 + SW * 0.09, y0 + SH * 0.05 + li * fsz * 1.35);
           });
+          if (sl.codeUrl && !sl.codeImg) { sl.codeImg = new Image(); sl.codeImg.src = sl.codeUrl; }
+          if (sl.codeImg && sl.codeImg.complete && sl.codeImg.naturalWidth) {   // test slab barcode / QR on the label
+            var ci = sl.codeImg, chh = lh * (sl.codeH || 0.78), cww = chh * ci.naturalWidth / ci.naturalHeight;
+            g.drawImage(ci, x0 + SW * 0.93 - cww, y0 + SH * 0.03 + (lh - chh) / 2, cww, chh);
+          }
           var cw = SW * 0.86, ch = cw * 88 / 63;
           g.drawImage(state.img, -cw / 2, y0 + SH * 0.25 + (SH * 0.72 - ch) / 2, cw, ch);
         } else {
@@ -502,6 +700,9 @@
       S.obj = o;
       var box = o || r, ph = pickPhase(o);
       S.phase = ph;
+      // Slab barcode: looked for in the background on slab-looking frames (and now and then on others).
+      S.looks = (S.looks || 0) + 1;
+      if (!S.slabInfo.cert && (ph === 'slab' || S.slabHint || S.looks % 3 === 0)) barcodeLook(r, o && o.aspect < 0.7 ? o : null, false);
       if (ph === 'slab' && S.shownId) S.slabTries++;
       // 1) artwork (~50 ms). A clear match locks right away; no text reading needed.
       //    It searches the whole frame, so the card can be smaller, off-centre or tilted.
@@ -604,9 +805,12 @@
     S.shownGroup = !!(group && group.length > 1);
     var slab = res && res.slab;
     S.shownSlab = !!(slab && (slab.grade || slab.cert));
+    if (slab && slab.cert && confidence === 'sure') rememberCert(slab.cert, id);
     var img = CardCore.indexImage(c, 'low');
     var badges = '';
     if (slab && (slab.grader || slab.grade)) badges += '<span class="badge grade">' + esc((slab.grader || 'Graded') + (slab.grade ? ' ' + slab.grade : '')) + '</span>';
+    if (slab && slab.cert) badges += '<span class="badge">Cert ' + esc(slab.cert) + '</span>';
+    if (slab && slab.pop) badges += '<span class="badge grade">Pop ' + esc(slab.pop.at) + (slab.pop.higher != null ? ' · ' + esc(slab.pop.higher) + ' higher' : '') + '</span>';
     if (S.shownGroup) badges += '<span class="badge maybe">Same art in ' + group.length + ' sets: check the set symbol</span>';
     var year = String(c.set.date || '').slice(0, 4);
     var ix = CardCore.index(), extra = { printings: ix ? SellingPoints.printings(ix.cards, c.name) : null };
@@ -795,8 +999,14 @@
       var q = new URLSearchParams(location.search);
       if (q.get('fake')) S.fake = q.get('fake');
       if (q.get('diag')) FH.settings.scanDiag = true;
+      if (q.get('bsuite')) { var bs = document.createElement('script'); bs.src = 'test/barcode-suite.js'; document.body.appendChild(bs); }
       if (q.get('suite')) { var sc = document.createElement('script'); sc.src = 'test/suite.js'; document.body.appendChild(sc); }
-      $('scanNow').onclick = function () { S.lockThumb = null; scanOnce(true); };
+      $('scanNow').onclick = deepScan;
+      // Tap anywhere on the camera picture to make it look hard right now.
+      $('camBox').addEventListener('click', function (e) {
+        if (e.target.closest('button')) return;
+        deepScan();
+      });
       $('typeIt').onclick = typeIt;
       $('camMsg').onclick = function () { startCamera(); };
       $('torch').onclick = toggleTorch;
@@ -805,6 +1015,7 @@
       });
       status('Hold a card or slab inside the frame');
       workers().catch(function () {});      // warm the readers up at launch, not on first scan
+      setTimeout(function () { barcodeReady().catch(function () {}); }, 1500);   // warm the barcode reader too
     },
     onShow: function () {
       S.active = true;
@@ -819,15 +1030,24 @@
     onHide: function () { S.active = false; clearTimeout(S.timer); },
     settingsHtml: function () {
       return '<h3>Scanner</h3><label class="toggle"><input type="checkbox" id="setDiag"' + (FH.settings.scanDiag ? ' checked' : '') +
-        '> Show what the reader sees (for fixing problems)</label>';
+        '> Show what the reader sees (for fixing problems)</label>' +
+        '<label class="field">PSA API token (optional: looks up PSA slabs by cert, with pop count)' +
+        '<input id="setPsa" type="password" autocomplete="off" spellcheck="false" placeholder="From psacard.com/publicapi"></label>' +
+        '<p class="fine">Slabs you have scanned before are remembered on this phone either way: ' + Object.keys(certMap()).length + ' so far.</p>';
     },
     settingsMount: function () {
       $('setDiag').onchange = function () { FH.settings.scanDiag = this.checked; FH.saveSettings(); diag(); };
+      $('setPsa').value = localStorage.getItem(PSA_KEY) || '';
+      $('setPsa').onchange = function () {
+        var v = this.value.trim();
+        if (v) localStorage.setItem(PSA_KEY, v); else localStorage.removeItem(PSA_KEY);
+        FH.toast(v ? 'PSA token saved.' : 'PSA token removed.');
+      };
     }
   });
 
   // exposed for tests
-  FH.scanner = { scanOnce: scanOnce, render: render, state: S,
+  FH.scanner = { scanOnce: scanOnce, render: render, state: S, deepScan: deepScan, barcodeLook: barcodeLook, parseCode: parseCode, barcodeReady: barcodeReady, bc: BC,
     setFake: function (url, slab) {
       if (S.fakeState) { S.fakeState.ok = false; S.fakeState.slab = slab || null; S.fakeState.img.src = url; }
       S.shownId = null; S.lockThumb = null; S.movedOn = false; S.agree = 0; S.prevThumb = null; newObject();
