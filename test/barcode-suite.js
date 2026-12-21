@@ -25,10 +25,19 @@
     check('parse bare barcode digits', P('87654321').cert === '87654321');
     check('parse CGC link', P('https://www.cgccards.com/certlookup/4125893001/').grader === 'CGC');
     check('ignore junk', P('HELLO') === null);
+    var C = CardCore.parseCert;
+    check('cert: PSA label line', C('2023 POKEMON MEW 151\nCHARIZARD EX\n#199 GEM MT 10\n61234567') === '61234567');
+    check('cert: OCR look-alikes fixed (O->0, l->1)', C('CERT 6l23456O') === '61234560');
+    check('cert: CGC 10 digits', C('CGC PRISTINE 10 4125893001') === '4125893001');
+    check('cert: years, grades and card numbers are not certs', C('2023 POKEMON 199/165 GEM MT 10') === null);
+    check('cert: too few real digits is rejected', C('SOLDBIZZ') === null);
     localStorage.removeItem('fh.certmap.v1');
     function diag() {
       return 'hidden=' + document.hidden + ' frames=' + S.frames + ' looks=' + S.looks + ' busy=' + S.busy + ' phase=' + S.phase +
-        ' bcFails=' + FH.scanner.bc.fails + ' bcErr=' + (FH.scanner.bc.err || '-') + ' slab=' + JSON.stringify(S.slabInfo);
+        ' bcFails=' + FH.scanner.bc.fails + ' bcErr=' + (FH.scanner.bc.err || '-') + ' bcBusy=' + FH.scanner.bc.busy +
+        ' bcAgo=' + (Date.now() - FH.scanner.bc.last) + 'ms certOk=' + S.certOk + ' shown=' + S.shownId + ' lang=' + S.lang +
+        ' langWait=' + S.langWait + ' asked=' + S.langAsked + ' slabTries=' + S.slabTries + ' shownSlab=' + S.shownSlab +
+        ' bcCalls=' + FH.scanner.bc.calls + ' bcNoImg=' + FH.scanner.bc.noImg + ' bcSize=' + FH.scanner.bc.size + ' slab=' + JSON.stringify(S.slabInfo);
     }
     window.bsDiag = diag;
 
@@ -42,6 +51,16 @@
         }).then(function (l) { check('barcode reader decodes a clean QR', l.length && l[0].text.indexOf('87654321') > 0, JSON.stringify(l.map(function (b) { return b.text; }))); })
           .catch(function (e) { check('barcode reader decodes a clean QR', false, String(e)); })
           .then(function () { log('diag ' + diag()); });
+      },
+      function () {   // 0b) the reader itself, on a clean Code 128 label image
+        var img = new Image(); img.src = 'test/fixtures/code-cgc-128.png';
+        return img.decode().then(function () {
+          var c = document.createElement('canvas'); c.width = img.width + 40; c.height = img.height + 40;
+          var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 20, 20);
+          log('     code128 fixture ' + img.naturalWidth + 'x' + img.naturalHeight);
+          return FH.scanner.barcodeReady().then(function (Z) { return Z.readBarcodes(g.getImageData(0, 0, c.width, c.height), { formats: ['Code128'] }); });
+        }).then(function (l) { check('barcode reader decodes a clean Code 128', l.length && l[0].text.indexOf('4125893001') >= 0, JSON.stringify(l.map(function (b) { return b.text; }))); })
+          .catch(function (e) { check('barcode reader decodes a clean Code 128', false, String(e)); });
       },
       function () {   // 1) PSA QR code on the label
         FH.scanner.setFake('test/fixtures/sv_sv03.5_199.png', slab('code-psa-qr.png', 0.78));
@@ -67,6 +86,16 @@
         return until(function () { return S.shownId; }, 8000).then(function (r) {
           check('known slab recognised by cert memory', S.shownId === 'sv03.5-199', 'got ' + S.shownId + ' in ' + r.ms + 'ms');
         });
+      },
+      function () {   // 3b) v3.7: NO barcode, cert only PRINTED on the label -> read by OCR, two frames must agree
+        localStorage.removeItem('fh.certmap.v1');
+        var sl = { color: '#c8102e', lines: ['2023 POKEMON MEW 151', 'CHARIZARD EX', '#199   HOLO', 'GEM MT 10', '72458193'] };
+        FH.scanner.setFake('test/fixtures/sv_sv03.5_199.png', sl);
+        look({ blur: 0.6, rot: 0.01, scale: 0.92 });
+        return until(function () { return S.certOk && S.slabInfo.cert === '72458193'; }, 20000).then(function (r) {
+          check('printed cert read by OCR (no barcode)', r.ok, r.ms + 'ms, from=' + S.certFrom + ' cert=' + S.slabInfo.cert + ' last=' + JSON.stringify((S.last || {}).certText || ''));
+          return until(function () { return (JSON.parse(localStorage.getItem('fh.certmap.v1') || '{}'))['72458193'] === 'sv03.5-199'; }, 6000);
+        }).then(function (r) { check('OCR cert remembered with the right card', r.ok); });
       },
       function () {   // 4) Tap the camera: a careful scan of a raw card
         FH.scanner.setFake('test/fixtures/base_base1_4.png', null);

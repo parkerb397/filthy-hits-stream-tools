@@ -19,6 +19,7 @@
   function runOne(pass, f) {
     return new Promise(function (res) {
       var S = FH.scanner.state;
+      if (FH.closeSheet) FH.closeSheet();           // a "which one?" sheet left open from the last card
       FH.scanner.setFake('test/fixtures/' + f.file, f.slab || null);
       var t0 = Date.now(), f0 = S.frames;
       (function wait() {
@@ -31,7 +32,7 @@
             if (verdict === 'OK') { T.ok++; T.ms.push(Date.now() - t0); } else if (verdict === 'WRONG') T.wrong++; else T.miss++;
             var grade = f.slab ? ' grade=' + (S.slabInfo.grader || '-') + ' ' + (S.slabInfo.grade || '-') + ' cert=' + (S.slabInfo.cert || '-') : '';
             log(verdict + ' ' + pass.name + ' ' + (f.slab ? '[SLAB] ' : '') + f.id + ' ' + f.name + ' -> ' + (got || S.shownId || 'nothing') + ' ' +
-              (Date.now() - t0) + 'ms ' + (S.frames - f0) + 'fr ' + S.last.phase + (S.last.found ? '+edges' : '') + grade +
+              (Date.now() - t0) + 'ms ' + (S.frames - f0) + 'fr lg=' + (S.lastArt ? S.lastArt.langGap + '/' + S.lastArt.card.set.lang : '-') + (S.langAsked ? ' ASKED' : '') + ' ' + S.last.phase + (S.last.found ? '+edges' : '') + grade +
               (verdict === 'OK' ? '' : ' | top:' + JSON.stringify(S.last.nameText.replace(/\s+/g, ' ').slice(0, 50)) + ' bot:' + JSON.stringify(S.last.numText.replace(/\s+/g, ' ').slice(0, 70))));
             return res();
           }
@@ -43,6 +44,8 @@
   Promise.all([FH.cardIndex, fetch('test/fixtures/list.json').then(function (r) { return r.json(); })])
     .then(function (x) {
       var list = x[1];
+      if (q.get('only') === 'ja') list = list.filter(function (f) { return f.ja; });      // Japanese fixtures only
+      else if (q.get('only') === 'en') list = list.filter(function (f) { return !f.ja; });
       return new Promise(function (r) { (function w() { FH.scanner.state.workers ? r(list) : setTimeout(w, 200); })(); });
     })
     .then(function (list) {

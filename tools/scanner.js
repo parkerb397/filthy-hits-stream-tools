@@ -69,15 +69,24 @@
     var f = artCanvas(guide, det), ix = CardCore.index();
     var res = ArtHash.scanFrame(S.art, f.d, f.w, f.h, f.box, { detected: f.det });
     // Same picture reprinted in other sets (Base Set vs Base Set 2...): one group, not rivals.
+    // v3.7: the Japanese and English printings of the same picture are one group too (their names
+    // differ only because one is in Japanese); the printed number / set code then picks the language.
     var J = ArtHash.judge(S.art, res.hits, function (i, j) {
-      return ix.cards[i].key === ix.cards[j].key && ArtHash.between(S.art, i, j) <= ArtHash.LOCK.reprint;
+      var a = ix.cards[i], b = ix.cards[j];
+      return (a.key === b.key || a.set.lang !== b.set.lang) && ArtHash.between(S.art, i, j) <= ArtHash.LOCK.reprint;
     });
     if (!J.best) return null;
-    return { card: ix.cards[J.best.i], d: J.best.d, gap: J.gap, conf: J.conf, instant: J.instant,
+    // langGap: how much closer the best match is than its closest twin in the OTHER language (null = no twin).
+    var best = ix.cards[J.best.i], other = null;
+    J.group.forEach(function (h) { if (ix.cards[h.i].set.lang !== best.set.lang && (other === null || h.d < other)) other = h.d; });
+    return { card: best, d: J.best.d, gap: J.gap, conf: J.conf, instant: J.instant, langGap: other === null ? null : other - J.best.d,
       group: J.group.map(function (h) { return ix.cards[h.i]; }),
       ranked: res.hits.map(function (h) { return { card: ix.cards[h.i] }; }) };
   }
   // Reprinted artwork: let the text reader's number pick the right set if it has seen one.
+  // v3.7: if the same picture exists in English AND Japanese, never guess the language from the art:
+  // wait for the card to say it (Japanese set code like "SV2a", the "EN" mark, or a readable English
+  // name). Until then pick.wait is true and nothing is shown; a tap shows both as choices.
   function pickFromGroup(art) {
     if (art.group.length < 2) return { card: art.card, settled: true };
     var m = S.ev.card.m || {}, best = null;
@@ -85,7 +94,49 @@
       var r = m[k];
       if (art.group.indexOf(r.card) >= 0 && r.num >= 2.5 && (!best || r.num > best.num)) best = r;
     });
+    if (art.langGap !== null && art.langGap !== undefined) {
+      var L = langOf(art, m);
+      if (!L) return { card: null, settled: false, wait: true };
+      var mine = art.group.filter(function (c) { return c.set.lang === L; });
+      if (best && best.card.set.lang === L) return { card: best.card, settled: true };
+      return { card: mine[0], settled: mine.length < 2, group: mine };
+    }
     return best ? { card: best.card, settled: true } : { card: art.card, settled: false };
+  }
+  // Which language is this card? From (in order): a clue the card printed (S.lang), a printed number that
+  // fits only one language's set, or artwork clearly closer to one language's printing (LANG_GAP).
+  // Measured Dec 22 2026: English cards with a Japanese twin sat 28-40 closer to the English printing;
+  // Japanese cards 24-26 closer to the Japanese one, but near-identical twins (Japanese 151 vs English 151)
+  // only 4-10. 20 accepts the clear cases; near-ties ask "English or Japanese?" instead of guessing.
+  var LANG_GAP = 20;
+  function langOf(art, m) {
+    if (S.lang) return S.lang;
+    var top = { en: 0, ja: 0 };
+    Object.keys(m || {}).forEach(function (k) {
+      var r = m[k];
+      if (art.group.indexOf(r.card) >= 0 && r.num > top[r.card.set.lang]) top[r.card.set.lang] = r.num;
+    });
+    if (top.ja >= 2.5 && top.ja > top.en) return 'ja';
+    if (top.en >= 2.5 && top.en > top.ja) return 'en';
+    if (art.langGap >= LANG_GAP) return art.card.set.lang;
+    return null;
+  }
+  // A card whose picture also exists in the other language may only lock once the language is known.
+  function langBlock(card) {
+    var la = S.lastArt;
+    if (!card || !la || la.langGap === null || la.langGap === undefined || la.group.indexOf(card) < 0) return false;
+    var L = langOf(la, S.ev.card.m);
+    return !L || card.set.lang !== L;
+  }
+  // Language clues from one frame's text. Japanese set code -> ja. "EN" mark or an English name that
+  // matches the English printing -> en. The first clear clue wins for this card.
+  function langClue(nameText, numText) {
+    if (S.lang) return;
+    var code = CardCore.parseSetCode(numText), ix = CardCore.index();
+    if (code && ix.sets.some(function (s) { return s.lang === 'ja' && s.abbr === code; })) { S.lang = 'ja'; return; }
+    if (/\b[A-Z]{2,4}\s*[•·.]?\s*EN\b/.test(String(numText || '').toUpperCase())) { S.lang = 'en'; return; }
+    var la = S.lastArt, words = CardCore.letters(nameText || '');
+    if (la && words.length >= 4 && la.group.some(function (c) { return c.set.lang === 'en' && CardCore.nameSim(c.key, words) >= 0.8; })) S.lang = 'en';
   }
 
   // ---------- slab barcodes (v3.5) ----------
@@ -147,8 +198,9 @@
   function barcodeLook(r, o, hard) {
     if (BC.busy || (!hard && Date.now() - BC.last < 220)) return Promise.resolve(null);
     var img = codeCanvas(r, o);
-    if (!img) return Promise.resolve(null);
+    if (!img) { BC.noImg = (BC.noImg || 0) + 1; return Promise.resolve(null); }
     BC.busy = true; BC.last = Date.now();
+    BC.calls = (BC.calls || 0) + 1; BC.size = img.width + 'x' + img.height;
     var gen = S.gen;
     var read = barcodeReady().then(function (Z) {
       return Z.readBarcodes(img, { formats: FORMATS, tryHarder: !!hard, tryRotate: true, tryInvert: !!hard, tryDownscale: true, maxNumberOfSymbols: 2 });
@@ -164,8 +216,10 @@
       .then(function (x) { BC.busy = false; return x; });
   }
   function gotCode(hit) {
-    var fresh = S.slabInfo.cert !== hit.cert;
+    var fresh = S.certDone !== hit.cert;
+    S.certDone = hit.cert;
     S.slabHint = true;
+    S.certOk = true;
     S.slabInfo.cert = hit.cert;
     if (hit.grader) S.slabInfo.grader = hit.grader;
     if (!fresh) return;
@@ -174,6 +228,21 @@
     if (S.shownId && S.phase === 'slab') { rememberCert(hit.cert, S.shownId); render(byId(S.shownId), { slab: S.slabInfo }, 'sure'); }
     psaLookup(hit);
   }
+  // v3.7: cert number read from the PRINTED label (second route when the barcode/QR can't be read).
+  // A cert only counts once two separate frames read the exact same number, so one bad read can
+  // never pull up the wrong remembered slab.
+  function certVote(texts) {      // all the readings of ONE frame; each number counts once per frame
+    if (S.certOk) return;
+    var v = S.certVotes || (S.certVotes = {}), seen = {};
+    texts.forEach(function (text) {
+      var c = text && CardCore.parseCert(text);
+      if (!c || seen[c] || S.certOk) return;
+      seen[c] = 1;
+      v[c] = (v[c] || 0) + 1;
+      if (v[c] >= 2) { S.certFrom = 'label'; gotCode({ grader: S.slabInfo.grader || null, cert: c, ocr: true }); }
+    });
+  }
+  S.certVote = certVote;
   // PSA's public API (free account, ~100 lookups a day). Only used when a token is saved in Settings.
   var psaMemo = {};
   function psaLookup(hit) {
@@ -244,6 +313,7 @@
           if (S.shownId) return;                 // the barcode memory or PSA already showed it
           if (win) {
             var pick = pickFromGroup(win);
+            if (pick.wait) { status('English or Japanese? Tap the right card below', 'reading'); closest(win); return; }
             S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
             render(pick.card, { ranked: win.ranked, slab: S.slabHint ? S.slabInfo : null }, 'sure', { group: pick.settled ? null : win.group });
             status('Got it', 'locked');
@@ -282,15 +352,19 @@
   }
 
   // ---------- text readers ----------
+  // One promise per script URL. (Before v3.7 this returned early whenever Tesseract was loaded, so the
+  // slab barcode reader was never actually loaded once the text reader had started.)
+  var scripts = {};
   function loadScript(src) {
-    return new Promise(function (res, rej) {
-      if (window.Tesseract) return res();
+    if (scripts[src]) return scripts[src];
+    scripts[src] = new Promise(function (res, rej) {
       var s = document.createElement('script');
       s.src = src;
       s.onload = function () { res(); };
-      s.onerror = function () { rej(new Error('Could not load the card reader. Check the Wi-Fi.')); };
+      s.onerror = function () { delete scripts[src]; rej(new Error('Could not load the card reader. Check the Wi-Fi.')); };
       document.head.appendChild(s);
     });
+    return scripts[src];
   }
   function workers() {
     if (S.workers) return Promise.resolve(S.workers);
@@ -307,10 +381,14 @@
         T.createWorker('eng', 1).then(function (w) {
           return w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }).then(function () { return w; });
         }),
-        numW(), numW()
+        numW(), numW(),
+        // v3.7: cert number reader for slab labels (digits only, sparse text so it finds the number anywhere on the label)
+        T.createWorker('eng', 1).then(function (w) {
+          return w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '0123456789#' }).then(function () { return w; });
+        })
       ]);
     }).then(function (ws) {
-      S.workers = { name: ws[0], numL: ws[1], numR: ws[2] };
+      S.workers = { name: ws[0], numL: ws[1], numR: ws[2], cert: ws[3] };
       return S.workers;
     });
     S.wp.catch(function () { S.wp = null; });
@@ -670,6 +748,8 @@
     S.ev.card.reset(); S.ev.slab.reset();
     S.slabHint = false; S.slabInfo = {}; S.prevId = null; S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } };
     S.artAgree = { id: null, n: 0 }; S.slabTries = 0; S.lastArt = null;
+    S.certOk = false; S.certDone = null; S.certVotes = {}; S.certFrom = null;
+    S.lang = null; S.langWait = 0; S.langAsked = false;
     S.gen = (S.gen || 0) + 1;
   }
 
@@ -687,11 +767,12 @@
       r = cardRect();
       if (!r || !$('cam').videoWidth) throw new Error('Camera is starting');
       th = thumb(r);
-      var stillSlabReading = S.phase === 'slab' && !S.shownSlab && S.slabTries < 14;   // keep reading a slab label for its grade
+      // keep reading a slab label for its grade, and (v3.7) for its cert number until two frames agree
+      var stillSlabReading = S.phase === 'slab' && ((!S.shownSlab && S.slabTries < 14) || (!S.certOk && S.slabTries < 20));
       if (!manual && S.shownId && diff(th, S.lockThumb) < 9 && !stillSlabReading) return 'same';      // same card still there
       if (!manual && flatness(th) < 7) { newObject(); S.prevThumb = th; if (!S.shownId) status(READY); return 'empty'; }
       if (diff(th, S.prevThumb) > 16) newObject();                                   // quick swap to another card
-      else if (S.shownId && S.lockThumb && !S.movedOn) { newObject(); S.movedOn = true; } // locked card moved away
+      else if (S.shownId && S.lockThumb && !S.movedOn && diff(th, S.lockThumb) >= 9) { newObject(); S.movedOn = true; } // locked card moved away (v3.7: only if it really changed, so a slab keeps its label reads)
       S.prevThumb = th;
       gen = S.gen;
       if (S.lockedGen !== S.gen) status(SCANNING, 'reading');
@@ -702,7 +783,7 @@
       S.phase = ph;
       // Slab barcode: looked for in the background on slab-looking frames (and now and then on others).
       S.looks = (S.looks || 0) + 1;
-      if (!S.slabInfo.cert && (ph === 'slab' || S.slabHint || S.looks % 3 === 0)) barcodeLook(r, o && o.aspect < 0.7 ? o : null, false);
+      if (!S.certOk && (ph === 'slab' || S.slabHint || S.looks % 3 === 0)) barcodeLook(r, o && o.aspect < 0.7 ? o : null, false);
       if (ph === 'slab' && S.shownId) S.slabTries++;
       // 1) artwork (~50 ms). A clear match locks right away; no text reading needed.
       //    It searches the whole frame, so the card can be smaller, off-centre or tilted.
@@ -714,6 +795,9 @@
         if (S.artAgree.id === aid) S.artAgree.n++; else S.artAgree = { id: aid, n: 1 };
         if (art.conf === 'sure' && (art.instant || S.artAgree.n >= 2)) {
           var pick = pickFromGroup(art);
+          if (pick.wait) pick = null;      // same picture in English and Japanese: read the card's text first
+        }
+        if (pick) {
           var sameShown = CardCore.cardId(pick.card) === S.shownId;
           if (!sameShown || ph === 'slab') {
             if (!sameShown) {
@@ -728,21 +812,22 @@
       }
       if (!w) { diag(); return 'warming'; }
       // 2) text reading: backup when the artwork isn't clear, tie-breaker for reprints, grade/cert for slabs.
-      var a, bl, br;
+      var a, bl, br, cc = null;
       if (ph === 'slab') {
         a = grab(box, 0.02, 0.01, 0.98, 0.27, 1300, false, false);
         bl = grab(box, 0.05, 0.9, 0.56, 0.975, 1500, inv, false);
         br = grab(box, 0.44, 0.9, 0.95, 0.975, 1500, inv, false);
+        if (!S.certOk && w.cert) cc = grab(box, 0.02, 0.01, 0.98, 0.27, 1800, false, false);   // label, bigger, for the cert digits
       } else {
         a = grab(box, 0.03, 0.012, 0.86, 0.15, 1000, inv && S.frames % 4 === 1, false);
         bl = grab(box, 0.0, 0.915, 0.58, 0.995, 1500, inv, false);
         br = grab(box, 0.42, 0.915, 1.0, 0.995, 1500, inv, false);
       }
       S.crops = [a, bl, br];
-      return Promise.all([read(w.name, a), read(w.numL, bl), read(w.numR, br)]).then(function (txt) {
+      return Promise.all([read(w.name, a), read(w.numL, bl), read(w.numR, br), cc ? read(w.cert, cc) : '']).then(function (txt) {
         if (gen !== S.gen) return null;          // the card changed while this frame was being read
         var numText = txt[1] + '\n' + txt[2];
-        S.last = { nameText: txt[0], numText: numText, ms: Date.now() - t0, invert: inv, phase: ph, found: !!o };
+        S.last = { nameText: txt[0], numText: numText, certText: txt[3], ms: Date.now() - t0, invert: inv, phase: ph, found: !!o };
         S.frames++;
         if (ph === 'card' && SLAB_WORDS.test(txt[0])) S.slabHint = true;
         var one = ph === 'slab' ? CardCore.matchSlab(txt[0], numText) : CardCore.matchCard({ nameText: txt[0], numText: numText });
@@ -753,10 +838,15 @@
         }
         if (ph === 'slab') {
           if (one.slab && (one.slab.grader || one.slab.grade || one.slab.cert)) S.slabHint = true;
-          ['grader', 'grade', 'cert', 'gradeLabel'].forEach(function (k) { if (one.slab && one.slab[k]) S.slabInfo[k] = one.slab[k]; });
+          ['grader', 'grade', 'gradeLabel'].concat(S.certOk ? [] : ['cert']).forEach(function (k) { if (one.slab && one.slab[k]) S.slabInfo[k] = one.slab[k]; });
+          // Cert from the printed label: the digits-only read first, the full label read as a second vote.
+          certVote([txt[3], one.slab && one.slab.cert]);
         }
         var res = S.ev[ph].add(one);
         if (ph === 'slab') res.slab = S.slabInfo;
+        langClue(txt[0], numText + (ph === 'slab' ? '\n' + txt[0] : ''));
+        if (ph === 'slab' && !S.lang && /JAPANESE|JPN/i.test(txt[0])) S.lang = 'ja';
+
         if (!one.best || one.confidence === 'weak') S.invert = !S.invert;   // light text on dark art: flip next time
         // Text agrees with what the artwork found? That's two independent readers saying the same card.
         var la = S.lastArt;
@@ -776,6 +866,13 @@
 
   function decide(res, manual, th, ph) {
     var c = res.best, id = c ? CardCore.cardId(c) : null;
+    // v3.7 language gate: same picture in English and Japanese and the card hasn't said which -> no lock.
+    // After 6 such reads, show both as choices once (never a guess).
+    if (c && langBlock(c)) {
+      S.langWait = (S.langWait || 0) + 1;
+      if (S.langWait >= 6 && !S.shownId && !S.langAsked && S.lastArt) { S.langAsked = true; status('English or Japanese? Tap the right card below', 'reading'); closest(S.lastArt); }
+      return;
+    }
     // Count how many reads (of this kind: raw or slab) agreed on the same best card.
     var A = (S.agreeBy || (S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } }))[ph || 'card'];
     if (c && res.confidence !== 'weak') { if (A.id === id) A.n++; else { A.id = id; A.n = 1; } }

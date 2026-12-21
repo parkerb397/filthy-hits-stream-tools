@@ -14,7 +14,9 @@ let next = Object.keys(index.slots).length;
 const fd = fs.openSync(BIN, fs.existsSync(BIN) ? 'r+' : 'w+');
 
 const jobs = [];
-idx.sets.forEach(s => s.cards.forEach(c => jobs.push({ id: s.id + '-' + c[0], has: c[2], url: `https://assets.tcgdex.net/en/${s.serie}/${s.id}/${encodeURIComponent(c[0])}/low.webp` })));
+// Japanese sets (lang "ja", id "ja-<jid>") live under assets.tcgdex.net/ja/<serie>/<jid>/...
+idx.sets.forEach(s => s.cards.forEach(c => jobs.push({ id: s.id + '-' + c[0], has: c[2],
+  url: `https://assets.tcgdex.net/${s.lang || 'en'}/${s.serie}/${s.jid || s.id}/${encodeURIComponent(c[0])}/low.webp` })));
 const todo = jobs.filter(j => j.has && !(j.id in index.slots) && !(j.id in index.missing));
 console.log(jobs.length, 'cards,', todo.length, 'to fetch');
 
