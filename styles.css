@@ -46,7 +46,8 @@ main{flex:1;min-height:0;position:relative}
 .eyebrow{font-family:var(--sub);font-style:italic;font-size:.82rem;letter-spacing:.16em;text-transform:uppercase;color:var(--teal-hi)}
 
 /* scanner camera */
-.cam{position:relative;flex:0 0 46%;min-height:240px;border-radius:18px;overflow:hidden;background:#000;border:1px solid var(--line)}
+.cam{position:relative;flex:0 0 33%;min-height:200px;border-radius:18px;overflow:hidden;background:#000;border:1px solid var(--line)}
+#tool-scan .row .btn{min-height:48px;font-size:1rem}
 .cam video{width:100%;height:100%;object-fit:cover;display:block}
 .guide{position:absolute;left:50%;top:50%;height:86%;aspect-ratio:63/88;transform:translate(-50%,-50%);border-radius:12px;
   box-shadow:0 0 0 999px rgba(4,12,14,.46);transition:aspect-ratio .25s}
@@ -106,6 +107,16 @@ main{flex:1;min-height:0;position:relative}
 .facts div{background:var(--bg2);padding:9px 12px;display:flex;flex-direction:column;gap:2px}
 .facts span{color:var(--muted);font-family:var(--sub);font-style:italic;font-size:.75rem;letter-spacing:.12em;text-transform:uppercase}
 .facts b{font-size:1rem;font-weight:500}
+/* talking points: the main event of the card panel */
+.talk{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.talk .eyebrow{margin-bottom:10px}
+.talk ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.talk li{font-size:1.18rem;line-height:1.38;color:var(--text);padding:10px 12px 11px;border-left:3px solid var(--line2);background:var(--bg2);border-radius:0 10px 10px 0}
+.talk li.big{font-size:1.32rem;font-weight:500;border-left-color:var(--orange)}
+.talk li span{display:block;font-family:var(--sub);font-style:italic;font-weight:600;font-size:.74rem;letter-spacing:.14em;text-transform:uppercase;color:var(--teal-hi);margin-bottom:3px}
+.talk li.big span{color:var(--orange)}
+.talk li.wait{color:var(--faint);animation:pulse 1s ease-in-out infinite}
+.price-mini{margin-top:10px;color:var(--faint);font-size:.85rem}
 .links{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:12px}
 .links a{display:flex;align-items:center;justify-content:center;min-height:50px;text-align:center;padding:6px;border:1px solid var(--line2);
   color:var(--text);border-radius:12px;font-family:var(--sub);font-style:italic;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
@@ -180,7 +191,7 @@ main{flex:1;min-height:0;position:relative}
 /* phone on its side (stand mode): camera/wheel left, info right */
 @media (orientation:landscape){
   .tool{flex-direction:row}
-  .cam{flex:0 0 50%;min-height:0}
+  .cam{flex:0 0 38%;min-height:0}
   .side{flex:1}
   .wheel-wrap{width:auto;height:100%;margin:0}
 }

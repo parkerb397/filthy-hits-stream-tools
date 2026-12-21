@@ -1,10 +1,12 @@
-/* Filthy Hits Stream Tools - CARD SCANNER (v2).
- * The camera stays on and reads constantly (no button needed):
- *  - two text readers run side by side: one reads the NAME strip, one reads the NUMBER strip
- *  - what they read is matched against an offline index of every English Pokemon card (instant)
- *  - the card shows the moment it's matched; the price fills in from TCGdex a moment later
- *  - once a card is locked, the reader rests until the picture changes (new card)
- * SLAB mode reads a graded slab's label (name, number, grade, cert) instead.
+/* Filthy Hits Stream Tools - CARD SCANNER (v3).
+ * The camera stays on and looks constantly (no button needed):
+ *  1. ARTWORK MATCH (main): the card's picture is fingerprinted and compared with all ~20k
+ *     English cards on the phone (data/art.bin) in a few milliseconds. No text reading needed.
+ *  2. TEXT READING (backup + tie-breaker): name and number strips, for cards whose artwork was
+ *     reprinted in several sets, and the grade/cert on a slab label.
+ *  - the card shows the moment it's matched; talking points fill in from TCGdex a moment later
+ *  - once a card is locked, the scanner rests until the picture changes (new card)
+ *  - the status line stays calm: "Scanning" until it has the card, then "Got it"
  */
 (function () {
   'use strict';
@@ -19,12 +21,76 @@
   };
 
   // ---------- status ----------
+  // Calm on purpose: only writes when the message really changes, and the scanner only uses
+  // three messages (ready / scanning / got it), so it never flickers between phrases.
   function status(t, kind) {
+    if (S.stText === t && S.stKind === kind) return;
+    S.stText = t; S.stKind = kind;
     $('scanStatus').textContent = t;
     var chip = $('scanChip'), g = $('guide');
     chip.className = 'chip' + (kind ? ' ' + kind : '');
     g.classList.toggle('reading', kind === 'reading');
     g.classList.toggle('locked', kind === 'locked');
+  }
+  var READY = 'Ready: hold a card in the frame', SCANNING = 'Scanning';
+
+  // ---------- artwork fingerprints ----------
+  var artP = Promise.all([fetch('data/art.bin').then(function (r) { if (!r.ok) throw new Error('art ' + r.status); return r.arrayBuffer(); }), FH.cardIndex])
+    .then(function (all) {
+      var t = new Uint32Array(all[0]);
+      if (t.length !== all[1].cards.length * 4) throw new Error('art.bin does not match cards.json');
+      S.art = t;
+      return t;
+    });
+  artP.catch(function () { S.art = null; });     // text reading still works without it
+
+  function artCanvas(box) {
+    var v = $('cam'), vw = v.videoWidth, vh = v.videoHeight, m = 0.08;
+    var R = { x: Math.max(0, box.x - box.w * m), y: Math.max(0, box.y - box.h * m) };
+    R.w = Math.min(vw - R.x, box.w * (1 + 2 * m)); R.h = Math.min(vh - R.y, box.h * (1 + 2 * m));
+    var k = 220 / R.w, cw = Math.max(16, Math.round(R.w * k)), ch = Math.max(16, Math.round(R.h * k));
+    var c = artCanvas.c || (artCanvas.c = document.createElement('canvas'));
+    c.width = cw; c.height = ch;
+    var g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(v, R.x, R.y, R.w, R.h, 0, 0, cw, ch);
+    return { d: g.getImageData(0, 0, cw, ch).data, w: cw, h: ch, box: { x: (box.x - R.x) * k, y: (box.y - R.y) * k, w: box.w * k, h: box.h * k } };
+  }
+  // Where the card sits inside a graded slab (label on top, card in the window below).
+  function slabCardBox(o) {
+    var w = o.w * 0.86, h = w * 88 / 63;
+    return { x: o.x + (o.w - w) / 2, y: o.y + o.h - h - o.h * 0.035, w: w, h: h };
+  }
+  // One artwork look. Fast path: one fingerprint. If that isn't clear, 27 nudged crops/tilts.
+  function artLook(box) {
+    if (!S.art) return null;
+    var f = artCanvas(box), ix = CardCore.index();
+    var hits = ArtHash.search(S.art, ArtHash.fromFrame(f.d, f.w, f.h, f.box, 0, 0, 0), 8);
+    if (!(hits[0] && hits[0].d <= 16 && (!hits[1] || hits[1].d - hits[0].d >= 12))) {
+      var fps = [];
+      [-3, 0, 3].forEach(function (t) { [-0.03, 0, 0.03].forEach(function (sx) { [-0.03, 0, 0.03].forEach(function (sy) {
+        fps.push(ArtHash.fromFrame(f.d, f.w, f.h, f.box, sx, sy, t));
+      }); }); });
+      hits = ArtHash.searchMany(S.art, fps, 8);
+    }
+    if (!hits.length) return null;
+    var best = hits[0], card = ix.cards[best.i];
+    // Same picture reprinted in other sets (Base Set vs Base Set 2...): one group, not rivals.
+    var group = hits.filter(function (h) { return h.i === best.i || (ix.cards[h.i].key === card.key && ArtHash.between(S.art, best.i, h.i) <= 10); });
+    var rival = hits.filter(function (h) { return group.indexOf(h) < 0; })[0];
+    var gap = rival ? rival.d - best.d : 99;
+    var conf = best.d <= 22 && gap >= 8 ? 'sure' : best.d <= 26 && gap >= 6 ? 'likely' : 'weak';
+    return { card: card, d: best.d, gap: gap, conf: conf, group: group.map(function (h) { return ix.cards[h.i]; }),
+      ranked: hits.map(function (h) { return { card: ix.cards[h.i] }; }) };
+  }
+  // Reprinted artwork: let the text reader's number pick the right set if it has seen one.
+  function pickFromGroup(art) {
+    if (art.group.length < 2) return { card: art.card, settled: true };
+    var m = S.ev.card.m || {}, best = null;
+    Object.keys(m).forEach(function (k) {
+      var r = m[k];
+      if (art.group.indexOf(r.card) >= 0 && r.num >= 2.5 && (!best || r.num > best.num)) best = r;
+    });
+    return best ? { card: best.card, settled: true } : { card: art.card, settled: false };
   }
 
   // ---------- text readers ----------
@@ -301,6 +367,7 @@
   function newObject() {
     S.ev.card.reset(); S.ev.slab.reset();
     S.slabHint = false; S.slabInfo = {}; S.prevId = null; S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } };
+    S.artAgree = { id: null, n: 0 }; S.slabTries = 0; S.lastArt = null;
     S.gen = (S.gen || 0) + 1;
   }
 
@@ -310,25 +377,53 @@
     var t0 = Date.now(), r, th, gen;
     return (S.stream ? Promise.resolve(true) : startCamera()).then(function (ok) {
       if (!ok) throw new Error('Camera is off. Tap the camera to turn it on.');
-      return Promise.all([workers(), FH.cardIndex]);
-    }).then(function (all) {
+      return Promise.all([FH.cardIndex, artP.catch(function () { return null; })]);
+    }).then(function () {
       if (S.ignoreUntil && Date.now() < S.ignoreUntil) return 'settling';
-      var w = all[0];
+      var w = S.workers;                       // text readers: used once they're warm, never waited on
+      if (!w) workers().catch(function () {});
       r = cardRect();
       if (!r || !$('cam').videoWidth) throw new Error('Camera is starting');
       th = thumb(r);
-      if (!manual && S.shownId && diff(th, S.lockThumb) < 9) return 'same';      // same card still there
-      if (!manual && flatness(th) < 7) { newObject(); S.prevThumb = th; if (!S.shownId) status('Hold a card or slab inside the frame'); return 'empty'; }
+      var stillSlabReading = S.phase === 'slab' && !S.shownSlab && S.slabTries < 14;   // keep reading a slab label for its grade
+      if (!manual && S.shownId && diff(th, S.lockThumb) < 9 && !stillSlabReading) return 'same';      // same card still there
+      if (!manual && flatness(th) < 7) { newObject(); S.prevThumb = th; if (!S.shownId) status(READY); return 'empty'; }
       if (diff(th, S.prevThumb) > 16) newObject();                                   // quick swap to another card
       else if (S.shownId && S.lockThumb && !S.movedOn) { newObject(); S.movedOn = true; } // locked card moved away
       S.prevThumb = th;
       gen = S.gen;
-      status(manual ? 'Reading the card' : 'Reading', 'reading');
+      if (S.lockedGen !== S.gen) status(SCANNING, 'reading');
       var inv = S.invert;
       var o = detect(r);
       S.obj = o;
       var box = o || r, ph = pickPhase(o);
       S.phase = ph;
+      if (ph === 'slab' && S.shownId) S.slabTries++;
+      // 1) artwork (a few ms). A clear match locks right away; no text reading needed.
+      var art = null;
+      try { art = artLook(ph === 'slab' && o ? slabCardBox(o) : box); } catch (e) { art = null; }
+      if (ph === 'slab' && (!art || art.conf === 'weak')) { try { var a2 = artLook(box); if (a2 && (!art || a2.d < art.d)) art = a2; } catch (e) { /* fine */ } }
+      S.lastArt = art;
+      if (art && art.conf !== 'weak') {
+        var aid = CardCore.cardId(art.card);
+        if (S.artAgree.id === aid) S.artAgree.n++; else S.artAgree = { id: aid, n: 1 };
+        var instant = art.conf === 'sure' && art.d <= 14 && art.gap >= 14;
+        if (art.conf === 'sure' && (instant || S.artAgree.n >= 2)) {
+          var pick = pickFromGroup(art);
+          var sameShown = CardCore.cardId(pick.card) === S.shownId;
+          if (!sameShown || ph === 'slab') {
+            if (!sameShown) {
+              S.lockThumb = th; S.movedOn = false;
+              render(pick.card, { ranked: art.ranked, slab: ph === 'slab' ? S.slabInfo : null }, 'sure', { group: pick.settled ? null : art.group });
+            }
+            status('Got it', 'locked');
+            // A slab still needs its label (grade + cert), and a reprint still needs its number: keep reading text below.
+            if (ph !== 'slab' && pick.settled) { S.last = { nameText: '', numText: '', ms: Date.now() - t0, phase: ph, found: !!o }; S.frames++; diag(); return 'art'; }
+          } else { status('Got it', 'locked'); if (pick.settled) return 'art'; }
+        }
+      }
+      if (!w) { diag(); return 'warming'; }
+      // 2) text reading: backup when the artwork isn't clear, tie-breaker for reprints, grade/cert for slabs.
       var a, bl, br;
       if (ph === 'slab') {
         a = grab(box, 0.02, 0.01, 0.98, 0.27, 1300, false, false);
@@ -359,6 +454,10 @@
         var res = S.ev[ph].add(one);
         if (ph === 'slab') res.slab = S.slabInfo;
         if (!one.best || one.confidence === 'weak') S.invert = !S.invert;   // light text on dark art: flip next time
+        // Text agrees with what the artwork found? That's two independent readers saying the same card.
+        var la = S.lastArt;
+        if (la && res.best && res.confidence !== 'weak' && la.d <= 28 &&
+            la.ranked.slice(0, 5).some(function (x) { return x.card === res.best; })) res.confidence = 'sure';
         decide(res, manual, th, ph);
         diag();
         return res;
@@ -380,12 +479,11 @@
       S.lockThumb = th;
       S.movedOn = false;
       status('Got it', 'locked');
-      if (id !== S.shownId || (res.slab && (res.slab.grade || res.slab.cert) && !S.shownSlab)) render(c, res, 'sure');
+      if (id !== S.shownId || S.shownGroup || (res.slab && (res.slab.grade || res.slab.cert) && !S.shownSlab)) render(c, res, 'sure');
       return;
     }
-    if (c && res.confidence === 'likely') { status('Almost there, hold still', 'reading'); return; }
-    // Not certain: never guess on screen. Keep the last card up and keep reading.
-    status(manual ? 'Not sure yet. Hold it still, or tap Type it.' : (S.shownId ? 'Reading the new card' : 'Hold still, bottom edge in view'), 'reading');
+    // Not certain: never guess on screen. Keep the last card up, keep scanning, same calm message.
+    if (S.lockedGen !== S.gen) status(SCANNING, 'reading');
   }
 
   // ---------- showing a card ----------
@@ -395,33 +493,46 @@
     return (unit === 'EUR' ? '€' : '$') + (n >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 0 }) : n.toFixed(2));
   }
 
-  function render(c, res, confidence) {
+  function render(c, res, confidence, opts) {
     var id = CardCore.cardId(c);
     S.shownId = id;
+    S.lockedGen = S.gen;
+    var group = opts && opts.group;
+    S.shownGroup = !!(group && group.length > 1);
     var slab = res && res.slab;
     S.shownSlab = !!(slab && (slab.grade || slab.cert));
     var img = CardCore.indexImage(c, 'low');
     var badges = '';
     if (slab && (slab.grader || slab.grade)) badges += '<span class="badge grade">' + esc((slab.grader || 'Graded') + (slab.grade ? ' ' + slab.grade : '')) + '</span>';
-    if (confidence && confidence !== 'sure') badges += '<span class="badge maybe">Best match</span>';
+    if (S.shownGroup) badges += '<span class="badge maybe">Same art in ' + group.length + ' sets: check the set symbol</span>';
+    var year = String(c.set.date || '').slice(0, 4);
     var html = '<div class="ci-top">' + (img ? '<img src="' + esc(img) + '" alt="">' : '') +
-      '<div class="who"><div class="eyebrow">' + esc(c.set.name) + '</div><h2>' + esc(c.name) + '</h2>' +
+      '<div class="who"><div class="eyebrow">' + esc(c.set.name) + (year ? ' · ' + esc(year) : '') + '</div><h2>' + esc(c.name) + '</h2>' +
       '<div class="meta">#' + esc(c.localId) + (c.set.off ? ' / ' + esc(c.set.off) : '') + ' <span id="ciRarity"></span></div>' +
       (badges ? '<div class="badges">' + badges + '</div>' : '') + '</div></div>' +
-      '<div class="price-main loading" id="ciPrice"><b>$ . . .</b><span>Getting price</span></div>' +
-      '<div id="ciMore"></div>' + linksHtml(c, slab) + altsHtml(res, id);
+      '<div class="talk" id="ciTalk">' + talkHtml(SellingPoints.build(null, c, slab), true) + '</div>' +
+      '<div id="ciMore"></div>' +
+      '<div class="price-mini" id="ciPrice">Ballpark price loading</div>' +
+      linksHtml(c, slab) + altsHtml(group && group.length > 1 ? { ranked: group.map(function (g) { return { card: g }; }).concat((res && res.ranked) || []) } : res, id);
     var box = $('cardInfo');
     box.innerHTML = html;
+    box.scrollTop = 0;
     bindAlts(box);
     CardCore.getCard(id).then(function (d) {
       if (S.shownId !== id) return;
-      fillPrices(d);
+      fillDetails(d, c, slab);
     }).catch(function () {
       if (S.shownId !== id) return;
-      var p = $('ciPrice');
-      p.classList.remove('loading');
-      p.innerHTML = '<b>-</b><span>No price right now. Check the Wi-Fi, or tap eBay sold.</span>';
+      $('ciPrice').textContent = 'More details need Wi-Fi';
     });
+  }
+
+  // The main event: things to say about the card on stream.
+  function talkHtml(sp, loading) {
+    var h = '<div class="eyebrow">Talking points</div><ul>';
+    sp.lines.forEach(function (l) { h += '<li' + (l.big ? ' class="big"' : '') + '><span>' + esc(l.tag) + '</span>' + esc(l.text) + '</li>'; });
+    if (loading) h += '<li class="wait"><span>More</span>Pulling up details</li>';
+    return h + '</ul>';
   }
 
   function linksHtml(c, slab) {
@@ -474,32 +585,20 @@
   S.lastThumbSafe = function () { var r = cardRect(); return r && $('cam').videoWidth ? thumb(r) : null; };
 
 
-  function fillPrices(d) {
+  function fillDetails(d, c, slab) {
     var p = CardCore.priceSummary(d), el = $('ciPrice'), main = p.tcg[0];
-    el.classList.remove('loading');
     if (d.rarity) $('ciRarity').textContent = '· ' + d.rarity;
+    var sp = SellingPoints.build(d, c, slab);
+    $('ciTalk').innerHTML = talkHtml(sp, false);
+    // Price is only a ballpark for an auction, so it stays small.
     if (main) {
-      el.innerHTML = '<b>' + money(main.market) + '</b><span>' + esc(main.label) + ' · market</span>';
+      el.textContent = 'Ballpark: ' + money(main.market) + ' raw (' + main.label + ', TCGplayer market)';
     } else if (p.cardmarket && p.cardmarket.trend != null) {
-      el.innerHTML = '<b>' + money(p.cardmarket.trend, 'EUR') + '</b><span>Europe trend · no US price yet</span>';
+      el.textContent = 'Ballpark: ' + money(p.cardmarket.trend, 'EUR') + ' raw (Europe trend)';
     } else {
-      el.innerHTML = '<b>-</b><span>No price listed yet. Tap eBay sold.</span>';
+      el.textContent = 'No ballpark price listed';
     }
-    var rows = '';
-    p.tcg.slice(1).forEach(function (t) { rows += '<tr><td>' + esc(t.label) + '</td><td>' + money(t.market) + '</td></tr>'; });
-    if (main && (main.low != null || main.high != null)) rows += '<tr><td>' + esc(main.label) + ' range</td><td>' + money(main.low) + ' – ' + money(main.high) + '</td></tr>';
-    if (main && p.cardmarket && p.cardmarket.trend != null) rows += '<tr><td>Europe trend</td><td>' + money(p.cardmarket.trend, 'EUR') + '</td></tr>';
-    var facts = [];
-    if (d.hp) facts.push(['HP', d.hp]);
-    if (d.types && d.types.length) facts.push(['Type', d.types.join(', ')]);
-    if (d.stage) facts.push(['Stage', d.stage]);
-    if (d.illustrator) facts.push(['Artist', d.illustrator]);
-    if (d.set && d.set.releaseDate) facts.push(['Released', String(d.set.releaseDate).slice(0, 4)]);
-    var html = '';
-    if (rows) html += '<table class="vtable">' + rows + '</table>';
-    if (facts.length) html += '<div class="facts">' + facts.map(function (f) { return '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>'; }).join('') + '</div>';
-    if (p.tcgUpdated) html += '<div class="fine">TCGplayer prices, updated ' + esc(new Date(p.tcgUpdated).toLocaleDateString()) + '</div>';
-    $('ciMore').innerHTML = html;
+    $('ciMore').innerHTML = sp.stats.length ? '<div class="facts">' + sp.stats.map(function (f) { return '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>'; }).join('') + '</div>' : '';
   }
 
   function diag() {
