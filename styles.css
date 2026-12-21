@@ -108,6 +108,9 @@ main{flex:1;min-height:0;position:relative}
   padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--muted)}
 .badge.grade{border-color:var(--orange);color:var(--orange)}
 .badge.maybe{border-color:var(--teal);color:var(--teal-hi)}
+.badge.lang-flip{background:transparent;cursor:pointer;border-color:var(--orange);color:var(--orange);font-size:.82rem;padding:6px 12px}
+.badge.lang-flip:active{background:var(--orange);color:#071317}
+.en-name{color:var(--teal-hi);font-weight:700;margin-top:2px}
 .price-main{margin:16px 0 4px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding-top:14px;border-top:1px solid var(--line)}
 .price-main b{font-family:var(--display);font-weight:400;font-size:3.2rem;line-height:1;color:var(--orange);font-variant-numeric:tabular-nums}
 .price-main span{color:var(--muted);font-size:.95rem}
@@ -227,5 +230,4 @@ body.one-tool .toast{bottom:calc(env(safe-area-inset-bottom) + 76px)}
 .cam{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .cam.tapped::after{content:"";position:absolute;inset:0;pointer-events:none;border:4px solid var(--orange);animation:camtap .7s ease-out forwards}
 @keyframes camtap{0%{opacity:1}100%{opacity:0}}
-.cam .tap-hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);padding:4px 12px;border-radius:99px;background:rgba(7,19,23,.72);
-  color:var(--muted,#8fa3a5);font-family:var(--sub);font-style:italic;font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;pointer-events:none;white-space:nowrap}
+

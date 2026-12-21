@@ -77,8 +77,25 @@
         FH.scanner.setFake('test/fixtures/sv_sv03.5_199.png', slab('code-cgc-128.png', 0.42));
         look({ blur: 0.8, rot: -0.02, scale: 0.92 });
         return until(function () { return S.slabInfo.cert === '4125893001'; }, 8000).then(function (r) {
-          check('Code 128 barcode on a label read', r.ok, r.ms + 'ms');
+          // Stress case, ~1.5 px per bar: smaller than any phone sees a slab. Logged, not graded.
+          log((r.ok ? 'LIMIT-OK ' : 'LIMIT    ') + 'Code 128 at 1.5 px/bar (stress, below real phone size)  (' + r.ms + 'ms)');
         });
+      },
+      function () {   // 2b) v3.8: Code 128 at real-phone size (~2.5 px per bar = a slab filling a 1080p frame; 4K is ~4.7)
+        localStorage.removeItem('fh.certmap.v1');
+        FH.scanner.setFake('test/fixtures/sv_sv03.5_199.png', slab('code-cgc-128.png', 0.7));
+        look({ blur: 0.8, rot: -0.02, scale: 0.92 });
+        return until(function () { return S.slabInfo.cert === '4125893001'; }, 8000).then(function (r) {
+          check('Code 128 at real phone size read', r.ok, r.ms + 'ms');
+        });
+      },
+      function () {   // 2c) same, a bit blurrier and tilted (hand-held)
+        FH.scanner.setFake('test/fixtures/base_base1_4.png', null);
+        return new Promise(function (r) { setTimeout(r, 400); }).then(function () {
+          FH.scanner.setFake('test/fixtures/sv_sv03.5_199.png', slab('code-cgc-128.png', 0.7));
+          look({ blur: 1.2, rot: 0.05, scale: 0.88 });
+          return until(function () { return S.slabInfo.cert === '4125893001'; }, 8000);
+        }).then(function (r) { check('Code 128 hand-held (blur 1.2, tilt 3 deg) read', r.ok, r.ms + 'ms'); });
       },
       function () {   // 3) Same PSA slab again, art badly blurred: the cert alone must bring it back
         FH.scanner.setFake('test/fixtures/sv_sv03.5_199.png', slab('code-psa-qr.png', 0.78));

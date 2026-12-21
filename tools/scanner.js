@@ -84,9 +84,9 @@
       ranked: res.hits.map(function (h) { return { card: ix.cards[h.i] }; }) };
   }
   // Reprinted artwork: let the text reader's number pick the right set if it has seen one.
-  // v3.7: if the same picture exists in English AND Japanese, never guess the language from the art:
-  // wait for the card to say it (Japanese set code like "SV2a", the "EN" mark, or a readable English
-  // name). Until then pick.wait is true and nothing is shown; a tap shows both as choices.
+  // v3.8: same picture in English AND Japanese -> never stall. Show the closest printing at once,
+  // keep reading the card's own printing (set code, "EN" mark, English name, slab "JAPANESE"),
+  // switch by itself if the card says the other language, and offer a one-tap EN/JP switch.
   function pickFromGroup(art) {
     if (art.group.length < 2) return { card: art.card, settled: true };
     var m = S.ev.card.m || {}, best = null;
@@ -96,7 +96,7 @@
     });
     if (art.langGap !== null && art.langGap !== undefined) {
       var L = langOf(art, m);
-      if (!L) return { card: null, settled: false, wait: true };
+      if (!L) return { card: art.card, settled: false, langUnsure: true };
       var mine = art.group.filter(function (c) { return c.set.lang === L; });
       if (best && best.card.set.lang === L) return { card: best.card, settled: true };
       return { card: mine[0], settled: mine.length < 2, group: mine };
@@ -121,20 +121,32 @@
     if (art.langGap >= LANG_GAP) return art.card.set.lang;
     return null;
   }
-  // A card whose picture also exists in the other language may only lock once the language is known.
-  function langBlock(card) {
+  // v3.8: if the card has said its language and this pick is the other-language twin, return the right twin.
+  function langSwap(card) {
     var la = S.lastArt;
-    if (!card || !la || la.langGap === null || la.langGap === undefined || la.group.indexOf(card) < 0) return false;
+    if (!card || !la || la.langGap === null || la.langGap === undefined || la.group.indexOf(card) < 0) return null;
     var L = langOf(la, S.ev.card.m);
-    return !L || card.set.lang !== L;
+    if (!L || card.set.lang === L) return null;
+    return twinIn(card, L, la.group);
+  }
+  // The printing of the same picture in language L (prefer the same card number, then the closest art).
+  function twinIn(card, L, group) {
+    var list = (group || []).filter(function (c) { return c.set.lang === L; });
+    if (!list.length) return null;
+    var same = list.filter(function (c) { return CardCore.sameNumber ? CardCore.sameNumber(c.localId, card.localId) : c.localId === card.localId; });
+    return (same[0] || list[0]);
   }
   // Language clues from one frame's text. Japanese set code -> ja. "EN" mark or an English name that
   // matches the English printing -> en. The first clear clue wins for this card.
   function langClue(nameText, numText) {
     if (S.lang) return;
     var code = CardCore.parseSetCode(numText), ix = CardCore.index();
-    if (code && ix.sets.some(function (s) { return s.lang === 'ja' && s.abbr === code; })) { S.lang = 'ja'; return; }
+    // v3.8 fix: codes are read upper-case ("SV2A") but stored as printed ("SV2a"); compare case-free.
+    if (code && ix.sets.some(function (s) { return s.lang === 'ja' && String(s.abbr || '').toUpperCase() === code; })) { S.lang = 'ja'; return; }
     if (/\b[A-Z]{2,4}\s*[•·.]?\s*EN\b/.test(String(numText || '').toUpperCase())) { S.lang = 'en'; return; }
+    // v3.8: Japanese cards print the rarity as letters right after the number ("065/165 RR", "201/165 SAR");
+    // English cards use a symbol there. Only used to choose between two printings of the same picture.
+    if (/\d{2,3}\s*\/\s*\d{2,3}\s*[|l1]?\s*(SAR|CHR|CSR|RRR|RR|AR|SR|UR|HR)/.test(String(numText || '').toUpperCase())) { S.lang = 'ja'; return; }
     var la = S.lastArt, words = CardCore.letters(nameText || '');
     if (la && words.length >= 4 && la.group.some(function (c) { return c.set.lang === 'en' && CardCore.nameSim(c.key, words) >= 0.8; })) S.lang = 'en';
   }
@@ -181,29 +193,56 @@
   }
   S.parseCode = parseCode;
   // Crop the part of the frame where a label would be, at a resolution barcodes survive.
-  function codeCanvas(r, o) {
+  // v3.8: never shrink (a 4K phone frame used to be scaled down, losing the thin bars), and rotate
+  // through three looks: whole label area, the label strip alone enlarged, and a sharpened version.
+  function codeCanvas(r, o, mode) {
     var v = $('cam'), vw = v.videoWidth, vh = v.videoHeight, R;
-    if (o) R = { x: o.x - o.w * 0.05, y: o.y - o.h * 0.04, w: o.w * 1.1, h: o.h * 0.4 };
+    if (o && mode === 1) R = { x: o.x, y: o.y, w: o.w, h: o.h * 0.27 };
+    else if (o) R = { x: o.x - o.w * 0.05, y: o.y - o.h * 0.04, w: o.w * 1.1, h: o.h * 0.4 };
     else R = { x: r.x - r.w * 0.1, y: r.y - r.h * 0.12, w: r.w * 1.2, h: r.h * 0.75 };
     R.x = Math.max(0, R.x); R.y = Math.max(0, R.y);
     R.w = Math.min(vw - R.x, R.w); R.h = Math.min(vh - R.y, R.h);
     if (R.w < 40 || R.h < 20) return null;
-    var k = Math.min(1.6, 1200 / R.w), c = codeCanvas.c || (codeCanvas.c = document.createElement('canvas'));
+    var k = Math.max(1, Math.min(mode === 1 ? 2.6 : 2, (mode === 1 ? 2000 : 1600) / R.w)), c = codeCanvas.c || (codeCanvas.c = document.createElement('canvas'));
     c.width = Math.round(R.w * k); c.height = Math.round(R.h * k);
     var g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
     g.drawImage(v, R.x, R.y, R.w, R.h, 0, 0, c.width, c.height);
-    return g.getImageData(0, 0, c.width, c.height);
+    var img = g.getImageData(0, 0, c.width, c.height);
+    if (mode === 2) sharpen(img);
+    return img;
+  }
+  // Grey + contrast stretch + unsharp mask: brings blurred thin bars back apart (~10 ms).
+  function sharpen(img) {
+    var d = img.data, w = img.width, h = img.height, n = w * h, y = new Float32Array(n), lo = 255, hi = 0, i;
+    for (i = 0; i < n; i++) { var p = i * 4, v = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]; y[i] = v; }
+    var hist = new Uint32Array(256);
+    for (i = 0; i < n; i++) hist[y[i] | 0]++;
+    var acc = 0; for (i = 0; i < 256; i++) { acc += hist[i]; if (acc > n * 0.02) { lo = i; break; } }
+    acc = 0; for (i = 255; i >= 0; i--) { acc += hist[i]; if (acc > n * 0.02) { hi = i; break; } }
+    var span = Math.max(16, hi - lo);
+    for (var yy = 0; yy < h; yy++) for (var xx = 0; xx < w; xx++) {
+      i = yy * w + xx;
+      var l = xx > 0 ? y[i - 1] : y[i], r2 = xx < w - 1 ? y[i + 1] : y[i], u = yy > 0 ? y[i - w] : y[i], dn = yy < h - 1 ? y[i + w] : y[i];
+      var s = y[i] + 1.6 * (y[i] - (l + r2 + u + dn) / 4);
+      s = (s - lo) * 255 / span;
+      s = s < 0 ? 0 : s > 255 ? 255 : s;
+      var q = i * 4; d[q] = d[q + 1] = d[q + 2] = s;
+    }
   }
   // One barcode look. Never blocks the artwork scan; resolves to the parsed code or null.
   function barcodeLook(r, o, hard) {
     if (BC.busy || (!hard && Date.now() - BC.last < 220)) return Promise.resolve(null);
-    var img = codeCanvas(r, o);
+    BC.mode = ((BC.mode || 0) + 1) % 3;
+    var mode = o ? BC.mode : 0;
+    var img = codeCanvas(r, o, mode);
     if (!img) { BC.noImg = (BC.noImg || 0) + 1; return Promise.resolve(null); }
     BC.busy = true; BC.last = Date.now();
-    BC.calls = (BC.calls || 0) + 1; BC.size = img.width + 'x' + img.height;
+    BC.calls = (BC.calls || 0) + 1; BC.size = img.width + 'x' + img.height + '/m' + mode;
     var gen = S.gen;
+    var harder = !!hard || (o && mode !== 0);    // the enlarged and sharpened looks search every row
     var read = barcodeReady().then(function (Z) {
-      return Z.readBarcodes(img, { formats: FORMATS, tryHarder: !!hard, tryRotate: true, tryInvert: !!hard, tryDownscale: true, maxNumberOfSymbols: 2 });
+      return Z.readBarcodes(img, { formats: FORMATS, tryHarder: harder, tryRotate: true, tryInvert: !!hard, tryDownscale: true, maxNumberOfSymbols: 2 });
     });
     // Never let a slow or stuck barcode read hold up the scanner.
     var cap = new Promise(function (res, rej) { setTimeout(function () { rej(new Error('barcode timeout')); }, hard ? 2500 : 1500); });
@@ -313,9 +352,9 @@
           if (S.shownId) return;                 // the barcode memory or PSA already showed it
           if (win) {
             var pick = pickFromGroup(win);
-            if (pick.wait) { status('English or Japanese? Tap the right card below', 'reading'); closest(win); return; }
             S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
-            render(pick.card, { ranked: win.ranked, slab: S.slabHint ? S.slabInfo : null }, 'sure', { group: pick.settled ? null : win.group });
+            S.lastArt = win;
+            render(pick.card, { ranked: win.ranked, slab: S.slabHint ? S.slabInfo : null }, 'sure', { group: pick.settled || pick.langUnsure ? null : (pick.group || win.group) });
             status('Got it', 'locked');
           } else if (best) {
             status('Tap the right card below', 'reading');
@@ -749,7 +788,7 @@
     S.slabHint = false; S.slabInfo = {}; S.prevId = null; S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } };
     S.artAgree = { id: null, n: 0 }; S.slabTries = 0; S.lastArt = null;
     S.certOk = false; S.certDone = null; S.certVotes = {}; S.certFrom = null;
-    S.lang = null; S.langWait = 0; S.langAsked = false;
+    S.lang = null; S.langReads = 0; S.langPending = false;
     S.gen = (S.gen || 0) + 1;
   }
 
@@ -769,7 +808,9 @@
       th = thumb(r);
       // keep reading a slab label for its grade, and (v3.7) for its cert number until two frames agree
       var stillSlabReading = S.phase === 'slab' && ((!S.shownSlab && S.slabTries < 14) || (!S.certOk && S.slabTries < 20));
-      if (!manual && S.shownId && diff(th, S.lockThumb) < 9 && !stillSlabReading) return 'same';      // same card still there
+      // v3.8: a card shown from a same-art English/Japanese pair keeps reading its printing (~8 reads) to confirm the language
+      var stillLangReading = S.langPending && !S.lang && (S.langReads || 0) < 8;
+      if (!manual && S.shownId && diff(th, S.lockThumb) < 9 && !stillSlabReading && !stillLangReading) return 'same';      // same card still there
       if (!manual && flatness(th) < 7) { newObject(); S.prevThumb = th; if (!S.shownId) status(READY); return 'empty'; }
       if (diff(th, S.prevThumb) > 16) newObject();                                   // quick swap to another card
       else if (S.shownId && S.lockThumb && !S.movedOn && diff(th, S.lockThumb) >= 9) { newObject(); S.movedOn = true; } // locked card moved away (v3.7: only if it really changed, so a slab keeps its label reads)
@@ -795,19 +836,23 @@
         if (S.artAgree.id === aid) S.artAgree.n++; else S.artAgree = { id: aid, n: 1 };
         if (art.conf === 'sure' && (art.instant || S.artAgree.n >= 2)) {
           var pick = pickFromGroup(art);
-          if (pick.wait) pick = null;      // same picture in English and Japanese: read the card's text first
         }
         if (pick) {
           var sameShown = CardCore.cardId(pick.card) === S.shownId;
-          if (!sameShown || ph === 'slab') {
-            if (!sameShown) {
+          // Language twin already on screen and the card hasn't said otherwise: keep it, don't flicker.
+          var twinShown = !sameShown && pick.langUnsure && S.shownId && art.group.some(function (c) { return CardCore.cardId(c) === S.shownId; });
+          if ((!sameShown && !twinShown) || ph === 'slab') {
+            if (!sameShown && !twinShown) {
               S.lockThumb = th; S.movedOn = false;
-              render(pick.card, { ranked: art.ranked, slab: ph === 'slab' ? S.slabInfo : null }, 'sure', { group: pick.settled ? null : art.group });
+              render(pick.card, { ranked: art.ranked, slab: ph === 'slab' ? S.slabInfo : null }, 'sure', { group: pick.settled || pick.langUnsure ? null : (pick.group || art.group) });
+              S.langPending = !!pick.langUnsure;
             }
             status('Got it', 'locked');
             // A slab still needs its label (grade + cert), and a reprint still needs its number: keep reading text below.
-            if (ph !== 'slab' && pick.settled) { S.last = { nameText: '', numText: '', ms: Date.now() - t0, phase: ph, found: !!o }; S.frames++; diag(); return 'art'; }
-          } else { status('Got it', 'locked'); if (pick.settled) return 'art'; }
+            // A language twin keeps reading for ~8 frames so the card's own printing can correct the language.
+            var langDone = !pick.langUnsure || S.lang || (S.langReads || 0) >= 8;
+            if (ph !== 'slab' && pick.settled && langDone) { S.last = { nameText: '', numText: '', ms: Date.now() - t0, phase: ph, found: !!o }; S.frames++; diag(); return 'art'; }
+          } else { status('Got it', 'locked'); if (pick.settled && (!pick.langUnsure || S.lang || (S.langReads || 0) >= 8)) return 'art'; }
         }
       }
       if (!w) { diag(); return 'warming'; }
@@ -846,6 +891,9 @@
         if (ph === 'slab') res.slab = S.slabInfo;
         langClue(txt[0], numText + (ph === 'slab' ? '\n' + txt[0] : ''));
         if (ph === 'slab' && !S.lang && /JAPANESE|JPN/i.test(txt[0])) S.lang = 'ja';
+        S.langReads = (S.langReads || 0) + 1;
+        if (S.langPending && !S.lang && ph === 'card') jaLook(a, gen);
+        langFix();
 
         if (!one.best || one.confidence === 'weak') S.invert = !S.invert;   // light text on dark art: flip next time
         // Text agrees with what the artwork found? That's two independent readers saying the same card.
@@ -866,13 +914,12 @@
 
   function decide(res, manual, th, ph) {
     var c = res.best, id = c ? CardCore.cardId(c) : null;
-    // v3.7 language gate: same picture in English and Japanese and the card hasn't said which -> no lock.
-    // After 6 such reads, show both as choices once (never a guess).
-    if (c && langBlock(c)) {
-      S.langWait = (S.langWait || 0) + 1;
-      if (S.langWait >= 6 && !S.shownId && !S.langAsked && S.lastArt) { S.langAsked = true; status('English or Japanese? Tap the right card below', 'reading'); closest(S.lastArt); }
-      return;
-    }
+    // v3.8: the card said its language and the text matched the other-language twin -> use the right twin.
+    var sw = c && langSwap(c);
+    if (sw) { c = res.best = sw; id = CardCore.cardId(c); }
+    // Text picked the other-language twin of what's on screen, with no language clue: keep what's shown.
+    if (c && S.shownId && id !== S.shownId && !S.lang && S.lastArt && S.lastArt.group.indexOf(c) >= 0 &&
+        S.lastArt.group.some(function (g) { return CardCore.cardId(g) === S.shownId && g.set.lang !== c.set.lang; })) return;
     // Count how many reads (of this kind: raw or slab) agreed on the same best card.
     var A = (S.agreeBy || (S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } }))[ph || 'card'];
     if (c && res.confidence !== 'weak') { if (A.id === id) A.n++; else { A.id = id; A.n = 1; } }
@@ -885,6 +932,41 @@
     }
     // Not certain: never guess on screen. Keep the last card up, keep scanning, same calm message.
     if (S.lockedGen !== S.gen) status(SCANNING, 'reading');
+  }
+  // v3.8: Japanese name reader. Only runs while a card with the same picture in English and Japanese is
+  // waiting on its language; it looks for Japanese letters (kana/kanji) in the name strip.
+  function jaWorker() {
+    if (S.jwp) return S.jwp;
+    S.jwp = loadScript(TESS_URL).then(function () {
+      return window.Tesseract.createWorker('jpn', 1).then(function (w) {
+        return w.setParameters({ tessedit_pageseg_mode: '7' }).then(function () { return w; });
+      });
+    });
+    S.jwp.catch(function () { S.jwp = null; });
+    return S.jwp;
+  }
+  S.jaWorker = jaWorker;
+  function jaLook(crop, gen) {
+    if (S.jaBusy || !crop) return;
+    var c = document.createElement('canvas');            // own copy: the shared crop canvas is reused next frame
+    c.width = crop.width; c.height = crop.height;
+    c.getContext('2d').drawImage(crop, 0, 0);
+    S.jaBusy = true;
+    jaWorker().then(function (w) { return read(w, c); }).then(function (t) {
+      var kana = (String(t || '').match(/[\u3040-\u30ff\u4e00-\u9fff]/g) || []).length;
+      S.jaKana = kana;
+      if (gen === S.gen && !S.lang && kana >= 3) { S.lang = 'ja'; langFix(); }
+    }).catch(function () {}).then(function () { S.jaBusy = false; });
+  }
+  // v3.8: a language clue arrived after the card was shown -> switch to the right printing by itself.
+  function langFix() {
+    if (!S.lang || !S.shownId) return;
+    var cur = byId(S.shownId);
+    if (!cur || cur.set.lang === S.lang) return;
+    var tw = twinIn(cur, S.lang, (S.lastArt && S.lastArt.group) || S.twinPool || []);
+    if (!tw) return;
+    render(tw, { slab: S.shownSlab || S.phase === 'slab' ? S.slabInfo : null }, 'sure');
+    status('Got it', 'locked');
   }
 
   // ---------- showing a card ----------
@@ -909,10 +991,18 @@
     if (slab && slab.cert) badges += '<span class="badge">Cert ' + esc(slab.cert) + '</span>';
     if (slab && slab.pop) badges += '<span class="badge grade">Pop ' + esc(slab.pop.at) + (slab.pop.higher != null ? ' · ' + esc(slab.pop.higher) + ' higher' : '') + '</span>';
     if (S.shownGroup) badges += '<span class="badge maybe">Same art in ' + group.length + ' sets: check the set symbol</span>';
+    // v3.8: same picture printed in the other language -> one-tap switch, and the English name for Japanese cards.
+    var la = S.lastArt, pool = la && la.group && la.group.indexOf(c) >= 0 ? la.group : (S.twinPool && S.twinPool.indexOf(c) >= 0 ? S.twinPool : null);
+    S.twinPool = pool;
+    var otherLang = c.set.lang === 'ja' ? 'en' : 'ja', twin = pool && twinIn(c, otherLang, pool);
+    var enName = c.set.lang === 'ja' ? (twin && twin.name) : null;
+    if (twin) badges += '<button class="badge lang-flip" data-id="' + esc(CardCore.cardId(twin)) + '">' +
+      (c.set.lang === 'ja' ? 'JP card · switch to English' : 'EN card · switch to Japanese') + '</button>';
     var year = String(c.set.date || '').slice(0, 4);
     var ix = CardCore.index(), extra = { printings: ix ? SellingPoints.printings(ix.cards, c.name) : null };
     var html = '<div class="ci-top">' + (img ? '<img src="' + esc(img) + '" alt="">' : '') +
-      '<div class="who"><div class="eyebrow">' + esc(c.set.name) + (year ? ' · ' + esc(year) : '') + '</div><h2>' + esc(c.name) + '</h2>' +
+      '<div class="who"><div class="eyebrow">' + (c.set.lang === 'ja' ? 'Japanese · ' : '') + esc(c.set.name) + (year ? ' · ' + esc(year) : '') + '</div><h2>' + esc(c.name) + '</h2>' +
+      (enName ? '<div class="en-name">' + esc(enName) + ' (English name)</div>' : '') +
       (badges ? '<div class="badges">' + badges + '</div>' : '') + '</div></div>' +
       '<div id="ciStory"></div>' +
       '<div class="price-mini" id="ciPrice">Ballpark price loading</div>' +
@@ -1016,6 +1106,16 @@
     return null;
   }
   function bindAlts(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('.lang-flip'), function (b) {
+      b.onclick = function () {
+        var c = byId(b.getAttribute('data-id'));
+        if (!c) return;
+        S.lang = c.set.lang;                         // the person said which language: stick with it for this card
+        render(c, { slab: S.shownSlab ? S.slabInfo : null }, 'sure');
+        S.lockThumb = S.lastThumbSafe();
+        status('Got it', 'locked');
+      };
+    });
     Array.prototype.forEach.call(root.querySelectorAll('.alt-row button, .choices button'), function (b) {
       b.onclick = function () {
         var c = byId(b.getAttribute('data-id'));

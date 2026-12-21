@@ -22,17 +22,22 @@
       if (FH.closeSheet) FH.closeSheet();           // a "which one?" sheet left open from the last card
       FH.scanner.setFake('test/fixtures/' + f.file, f.slab || null);
       var t0 = Date.now(), f0 = S.frames;
+      var first = null, tFirst = 0, SETTLE = Number(q.get('settle') || 2500);
       (function wait() {
         setTimeout(function () {
           S.fakeState.blur = pass.blur; S.fakeState.rot = pass.rot; S.fakeState.scale = pass.scale;
           var got = S.shownId && S.shownId !== 'pick' ? S.shownId : null;
-          if (got || Date.now() - t0 > LIMIT) {
-            var T = tally[pass.name] = tally[pass.name] || { ok: 0, wrong: 0, miss: 0, ms: [] };
+          // v3.8: note the first card shown, then give it SETTLE ms to correct itself (language twins).
+          if (got && !first) { first = got; tFirst = Date.now() - t0; }
+          if ((first && Date.now() - t0 - tFirst >= SETTLE) || (!first && Date.now() - t0 > LIMIT)) {
+            var T = tally[pass.name] = tally[pass.name] || { ok: 0, wrong: 0, miss: 0, ms: [], firstWrong: 0, fixed: 0 };
             var verdict = !got ? 'MISS' : got === f.id ? 'OK' : 'WRONG';
-            if (verdict === 'OK') { T.ok++; T.ms.push(Date.now() - t0); } else if (verdict === 'WRONG') T.wrong++; else T.miss++;
+            if (first && first !== f.id) { T.firstWrong++; if (verdict === 'OK') T.fixed++; }
+            if (verdict === 'OK') { T.ok++; T.ms.push(tFirst); } else if (verdict === 'WRONG') T.wrong++; else T.miss++;
             var grade = f.slab ? ' grade=' + (S.slabInfo.grader || '-') + ' ' + (S.slabInfo.grade || '-') + ' cert=' + (S.slabInfo.cert || '-') : '';
-            log(verdict + ' ' + pass.name + ' ' + (f.slab ? '[SLAB] ' : '') + f.id + ' ' + f.name + ' -> ' + (got || S.shownId || 'nothing') + ' ' +
-              (Date.now() - t0) + 'ms ' + (S.frames - f0) + 'fr lg=' + (S.lastArt ? S.lastArt.langGap + '/' + S.lastArt.card.set.lang : '-') + (S.langAsked ? ' ASKED' : '') + ' ' + S.last.phase + (S.last.found ? '+edges' : '') + grade +
+            log(verdict + ' ' + pass.name + ' ' + (f.slab ? '[SLAB] ' : '') + f.id + ' ' + f.name + ' -> ' + (got || S.shownId || 'nothing') +
+              (first && first !== got ? ' (first ' + first + ')' : '') + ' ' +
+              tFirst + 'ms ' + (S.frames - f0) + 'fr lg=' + (S.lastArt ? S.lastArt.langGap + '/' + S.lastArt.card.set.lang : '-') + ' lang=' + S.lang + ' ' + S.last.phase + (S.last.found ? '+edges' : '') + grade +
               (verdict === 'OK' ? '' : ' | top:' + JSON.stringify(S.last.nameText.replace(/\s+/g, ' ').slice(0, 50)) + ' bot:' + JSON.stringify(S.last.numText.replace(/\s+/g, ' ').slice(0, 70))));
             return res();
           }
@@ -55,7 +60,7 @@
     }).then(function () {
       Object.keys(tally).forEach(function (k) {
         var T = tally[k], ms = T.ms.slice().sort(function (a, b) { return a - b; });
-        log('SUMMARY ' + k + ': ok ' + T.ok + ', wrong ' + T.wrong + ', miss ' + T.miss + ', median lock ' + (ms[ms.length >> 1] || '-') + 'ms');
+        log('SUMMARY ' + k + ': ok ' + T.ok + ', wrong ' + T.wrong + ', miss ' + T.miss + ', first-shown wrong ' + T.firstWrong + ' (self-fixed ' + T.fixed + '), median lock ' + (ms[ms.length >> 1] || '-') + 'ms');
       });
       log('SUITE DONE');
     });
