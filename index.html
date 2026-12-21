@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FH Tools">
+<meta name="theme-color" content="#0a0a0c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+<title>Filthy Hits Stream Tools</title>
+</head>
+<body>
+
+<header class="top">
+  <img src="icons/icon-192.png" alt="" class="logo">
+  <div class="brand">FILTHY HITS <em>STREAM TOOLS</em></div>
+  <button class="gear" id="gear" aria-label="Settings">
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5A3.5 3.5 0 1 1 13 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+  </button>
+</header>
+
+<main>
+  <!-- TOOL: CARD SCANNER -->
+  <section class="tool" id="tool-scan">
+    <div class="cam" id="camBox">
+      <video id="cam" playsinline muted autoplay></video>
+      <div class="guide" id="guide"><span>HOLD CARD HERE</span></div>
+      <button class="cam-msg" id="camMsg" hidden>TAP TO TURN ON CAMERA</button>
+      <div class="scanning" id="scanning" hidden></div>
+    </div>
+    <div class="side">
+      <div class="row">
+        <button class="big" id="scanNow">SCAN</button>
+        <button class="big ghost" id="typeIt">TYPE IT</button>
+      </div>
+      <div class="status" id="scanStatus">Hold a card inside the box.</div>
+      <div class="cardinfo" id="cardInfo">
+        <div class="empty">The card's price and details show up here.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TOOL: GIVEAWAY WHEEL -->
+  <section class="tool" id="tool-wheel" hidden>
+    <div class="wheel-wrap">
+      <div class="pointer" aria-hidden="true"></div>
+      <canvas id="wheel" width="900" height="900"></canvas>
+    </div>
+    <div class="side">
+      <button class="big spin" id="spin">SPIN</button>
+      <div class="count" id="wheelCount">0 on the wheel</div>
+      <div class="row">
+        <button class="big ghost" id="addBuyer">+ ADD BUYER</button>
+        <button class="big ghost" id="showList">WHO'S ON</button>
+      </div>
+      <div class="status" id="feedStatus"></div>
+    </div>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs"></nav>
+
+<!-- Winner pop-up -->
+<div class="overlay" id="winner" hidden>
+  <div class="winner-card">
+    <div class="eyebrow">WE HAVE A WINNER</div>
+    <h1 id="winnerName"></h1>
+    <p>Taken off the wheel.</p>
+    <button class="big" id="winnerOk">DONE</button>
+  </div>
+</div>
+
+<!-- Pop-up sheet used by every tool -->
+<div class="overlay sheet" id="sheet" hidden>
+  <div class="sheet-box">
+    <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="close" id="sheetClose">CLOSE</button></div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="lib/card-core.js"></script>
+<script src="lib/giveaway-core.js"></script>
+<script src="app.js"></script>
+<script src="tools/scanner.js"></script>
+<script src="tools/wheel.js"></script>
+<script>FH.start();</script>
+</body>
+</html>
