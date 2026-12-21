@@ -8,7 +8,8 @@ const ROOT = path.join(__dirname, '..');
 const idx = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'cards.json'), 'utf8'));
 const buf = fs.readFileSync(path.join(ROOT, 'data', 'art.bin'));
 const table = new Uint32Array(buf.buffer, buf.byteOffset, buf.length / 4);
-const ids = []; idx.sets.forEach(s => s.cards.forEach(c => ids.push(s.id + '-' + c[0])));
+const ids = [], names = []; idx.sets.forEach(s => s.cards.forEach(c => { ids.push(s.id + '-' + c[0]); names.push(c[1]); }));
+const sameArt = (i, j) => names[i] === names[j] && ArtHash.between(table, i, j) <= ArtHash.LOCK.reprint;
 const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'list.json'), 'utf8')).filter(f => !f.slab);
 
 const MULTI = process.argv.includes('--multi');
@@ -48,14 +49,13 @@ function tries(cam, multi) {
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
       n++;
       const rank = hits.findIndex(h => ids[h.i] === f.id);
-      // Phone rule: lock only when close (d<=22) and clearly ahead of the next DIFFERENT card (gap>=8).
+      // Phone rule (shared code): close AND clearly ahead of the next DIFFERENT card.
       // Same-art reprints (Base Set vs Base Set 2) count as one group, like the phone does.
       if (hits[0]) {
-        const b = hits[0], sameArt = h => h.i === b.i || ArtHash.between(table, b.i, h.i) <= 10;
-        const rival = hits.find(h => !sameArt(h)), gap = rival ? rival.d - b.d : 99;
-        if (b.d <= 22 && gap >= 8) {
+        const J = ArtHash.judge(table, hits, sameArt), b = J.best;
+        if (J.conf === 'sure') {
           locks++;
-          const okGroup = ids[b.i] === f.id || hits.some(h => sameArt(h) && ids[h.i] === f.id);
+          const okGroup = ids[b.i] === f.id || J.group.some(h => ids[h.i] === f.id);
           if (!okGroup) { wrong++; miss.push('WRONG LOCK ' + f.id + ' -> ' + ids[b.i]); }
         }
       }

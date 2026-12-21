@@ -38,49 +38,44 @@
   var artP = Promise.all([fetch('data/art.bin').then(function (r) { if (!r.ok) throw new Error('art ' + r.status); return r.arrayBuffer(); }), FH.cardIndex])
     .then(function (all) {
       var t = new Uint32Array(all[0]);
-      if (t.length !== all[1].cards.length * 4) throw new Error('art.bin does not match cards.json');
+      if (t.length !== all[1].cards.length * ArtHash.WORDS) throw new Error('art.bin does not match cards.json');
       S.art = t;
       return t;
     });
   artP.catch(function () { S.art = null; });     // text reading still works without it
 
-  function artCanvas(box) {
-    var v = $('cam'), vw = v.videoWidth, vh = v.videoHeight, m = 0.08;
+  // The on-screen frame plus a margin, shrunk to ~260 px wide: all the artwork matcher needs.
+  function artCanvas(box, det) {
+    var v = $('cam'), vw = v.videoWidth, vh = v.videoHeight, m = 0.12;
     var R = { x: Math.max(0, box.x - box.w * m), y: Math.max(0, box.y - box.h * m) };
     R.w = Math.min(vw - R.x, box.w * (1 + 2 * m)); R.h = Math.min(vh - R.y, box.h * (1 + 2 * m));
-    var k = 220 / R.w, cw = Math.max(16, Math.round(R.w * k)), ch = Math.max(16, Math.round(R.h * k));
+    var k = 260 / R.w, cw = Math.max(16, Math.round(R.w * k)), ch = Math.max(16, Math.round(R.h * k));
     var c = artCanvas.c || (artCanvas.c = document.createElement('canvas'));
     c.width = cw; c.height = ch;
     var g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(v, R.x, R.y, R.w, R.h, 0, 0, cw, ch);
-    return { d: g.getImageData(0, 0, cw, ch).data, w: cw, h: ch, box: { x: (box.x - R.x) * k, y: (box.y - R.y) * k, w: box.w * k, h: box.h * k } };
+    function map(b) { return b && { x: (b.x - R.x) * k, y: (b.y - R.y) * k, w: b.w * k, h: b.h * k }; }
+    return { d: g.getImageData(0, 0, cw, ch).data, w: cw, h: ch, box: map(box), det: map(det) };
   }
   // Where the card sits inside a graded slab (label on top, card in the window below).
   function slabCardBox(o) {
     var w = o.w * 0.86, h = w * 88 / 63;
     return { x: o.x + (o.w - w) / 2, y: o.y + o.h - h - o.h * 0.035, w: w, h: h };
   }
-  // One artwork look. Fast path: one fingerprint. If that isn't clear, 27 nudged crops/tilts.
-  function artLook(box) {
+  // One artwork look: finds the card anywhere in the frame at any reasonable size (~50 ms).
+  // guide = the on-screen frame, det = the edge-finder's box (a starting hint, may be null).
+  function artLook(guide, det) {
     if (!S.art) return null;
-    var f = artCanvas(box), ix = CardCore.index();
-    var hits = ArtHash.search(S.art, ArtHash.fromFrame(f.d, f.w, f.h, f.box, 0, 0, 0), 8);
-    if (!(hits[0] && hits[0].d <= 16 && (!hits[1] || hits[1].d - hits[0].d >= 12))) {
-      var fps = [];
-      [-3, 0, 3].forEach(function (t) { [-0.03, 0, 0.03].forEach(function (sx) { [-0.03, 0, 0.03].forEach(function (sy) {
-        fps.push(ArtHash.fromFrame(f.d, f.w, f.h, f.box, sx, sy, t));
-      }); }); });
-      hits = ArtHash.searchMany(S.art, fps, 8);
-    }
-    if (!hits.length) return null;
-    var best = hits[0], card = ix.cards[best.i];
+    var f = artCanvas(guide, det), ix = CardCore.index();
+    var res = ArtHash.scanFrame(S.art, f.d, f.w, f.h, f.box, { detected: f.det });
     // Same picture reprinted in other sets (Base Set vs Base Set 2...): one group, not rivals.
-    var group = hits.filter(function (h) { return h.i === best.i || (ix.cards[h.i].key === card.key && ArtHash.between(S.art, best.i, h.i) <= 10); });
-    var rival = hits.filter(function (h) { return group.indexOf(h) < 0; })[0];
-    var gap = rival ? rival.d - best.d : 99;
-    var conf = best.d <= 22 && gap >= 8 ? 'sure' : best.d <= 26 && gap >= 6 ? 'likely' : 'weak';
-    return { card: card, d: best.d, gap: gap, conf: conf, group: group.map(function (h) { return ix.cards[h.i]; }),
-      ranked: hits.map(function (h) { return { card: ix.cards[h.i] }; }) };
+    var J = ArtHash.judge(S.art, res.hits, function (i, j) {
+      return ix.cards[i].key === ix.cards[j].key && ArtHash.between(S.art, i, j) <= ArtHash.LOCK.reprint;
+    });
+    if (!J.best) return null;
+    return { card: ix.cards[J.best.i], d: J.best.d, gap: J.gap, conf: J.conf, instant: J.instant,
+      group: J.group.map(function (h) { return ix.cards[h.i]; }),
+      ranked: res.hits.map(function (h) { return { card: ix.cards[h.i] }; }) };
   }
   // Reprinted artwork: let the text reader's number pick the right set if it has seen one.
   function pickFromGroup(art) {
@@ -133,31 +128,74 @@
   }
 
   // ---------- camera ----------
+  // iPhone Pro models hand web apps a VIRTUAL camera ("Back Triple Camera") that keeps swapping
+  // between the main, ultra-wide (macro) and zoom lenses as a card gets close. That swap is the
+  // jolt, and it blurs frames. So we open ONE real lens, the main "Back Camera", by its id,
+  // remember it, and zoom in a little so a card fills the frame from a distance the lens can focus.
+  var CAM_KEY = 'fh.camId', ZOOM = 1.6;
+  function isMainBack(label) {
+    label = String(label || '');
+    return /back|rear|environment/i.test(label) && !/ultra|tele|dual|triple|front|macro/i.test(label);
+  }
+  function openCam(id) {
+    var v = { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } };
+    if (id) v.deviceId = { exact: id }; else v.facingMode = { ideal: 'environment' };
+    return navigator.mediaDevices.getUserMedia({ audio: false, video: v });
+  }
+  function mainBackId() {
+    if (!navigator.mediaDevices.enumerateDevices) return Promise.resolve(null);
+    return navigator.mediaDevices.enumerateDevices().then(function (ds) {
+      var m = ds.filter(function (d) { return d.kind === 'videoinput' && isMainBack(d.label); });
+      return m.length ? m[0].deviceId : null;
+    }).catch(function () { return null; });
+  }
   function startCamera() {
     var msg = $('camMsg');
     if (S.stream) return Promise.resolve(true);
+    if (S.camP) return S.camP;
     if (S.fake) return Promise.resolve(fakeStream(S.fake));
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       msg.textContent = 'Open the app from its home-screen icon to use the camera';
       msg.hidden = false;
       return Promise.resolve(false);
     }
-    return navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } }
+    var saved = null;
+    try { saved = localStorage.getItem(CAM_KEY); } catch (e) { /* private mode */ }
+    S.camP = (saved ? openCam(saved).catch(function () { return openCam(null); }) : openCam(null)).then(function (stream) {
+      var tr = stream.getVideoTracks()[0];
+      if (tr && isMainBack(tr.label)) return stream;
+      // Got the virtual multi-lens camera (labels are only readable after permission): swap to the main lens.
+      return mainBackId().then(function (id) {
+        if (!id) return stream;
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        return openCam(id).catch(function () { return openCam(null); });
+      });
     }).then(function (stream) {
+      var tr = stream.getVideoTracks()[0];
+      try {
+        var st = tr && tr.getSettings ? tr.getSettings() : {};
+        if (st.deviceId && isMainBack(tr.label)) localStorage.setItem(CAM_KEY, st.deviceId);
+      } catch (e) { /* fine */ }
       useStream(stream);
       msg.hidden = true;
+      S.camP = null;
       return true;
     }).catch(function () {
+      S.camP = null;
       msg.textContent = 'Tap to turn on the camera';
       msg.hidden = false;
       return false;
     });
+    return S.camP;
+  }
+  function setCssZoom(k) {
+    S.cssZoom = k;
+    $('cam').style.transform = k > 1 ? 'scale(' + k + ')' : '';
   }
   function useStream(stream) {
     S.stream = stream;
     S.track = stream.getVideoTracks()[0] || null;
+    if (S.track) S.track.addEventListener('ended', function () { S.stream = null; S.track = null; });   // iOS stops it in the background
     var v = $('cam');
     v.srcObject = stream;
     var p = v.play();
@@ -166,6 +204,12 @@
     try {
       if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) S.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {});
     } catch (e) { /* fine */ }
+    // Zoom: the lens's own zoom when the phone offers it (sharper), otherwise enlarge the picture on screen.
+    if (S.fake) setCssZoom(1);
+    else if (caps.zoom && caps.zoom.max >= 1.3) {
+      setCssZoom(1);
+      S.track.applyConstraints({ advanced: [{ zoom: Math.min(ZOOM, caps.zoom.max) }] }).catch(function () { setCssZoom(ZOOM); });
+    } else setCssZoom(ZOOM);
     $('torch').hidden = !(caps && caps.torch);
   }
   function toggleTorch() {
@@ -224,9 +268,10 @@
     return true;
   }
 
-  // Where the on-screen frame sits in the real video pixels (video uses object-fit: cover).
+  // Where the on-screen frame sits in the real video pixels (video uses object-fit: cover,
+  // and may be enlarged with a CSS zoom; the video's own on-screen box already includes that).
   function cardRect(forFake) {
-    var v = $('cam'), box = $('camBox').getBoundingClientRect(), g = $('guide').getBoundingClientRect();
+    var v = $('cam'), box = v.getBoundingClientRect(), g = $('guide').getBoundingClientRect();
     var vw = forFake ? 1080 : v.videoWidth, vh = forFake ? 1920 : v.videoHeight;
     if (!vw || !vh || !box.width) return null;
     var scale = Math.max(box.width / vw, box.height / vh);
@@ -399,16 +444,15 @@
       var box = o || r, ph = pickPhase(o);
       S.phase = ph;
       if (ph === 'slab' && S.shownId) S.slabTries++;
-      // 1) artwork (a few ms). A clear match locks right away; no text reading needed.
+      // 1) artwork (~50 ms). A clear match locks right away; no text reading needed.
+      //    It searches the whole frame, so the card can be smaller, off-centre or tilted.
       var art = null;
-      try { art = artLook(ph === 'slab' && o ? slabCardBox(o) : box); } catch (e) { art = null; }
-      if (ph === 'slab' && (!art || art.conf === 'weak')) { try { var a2 = artLook(box); if (a2 && (!art || a2.d < art.d)) art = a2; } catch (e) { /* fine */ } }
+      try { art = artLook(r, ph === 'slab' && o ? slabCardBox(o) : o); } catch (e) { art = null; }
       S.lastArt = art;
       if (art && art.conf !== 'weak') {
         var aid = CardCore.cardId(art.card);
         if (S.artAgree.id === aid) S.artAgree.n++; else S.artAgree = { id: aid, n: 1 };
-        var instant = art.conf === 'sure' && art.d <= 14 && art.gap >= 14;
-        if (art.conf === 'sure' && (instant || S.artAgree.n >= 2)) {
+        if (art.conf === 'sure' && (art.instant || S.artAgree.n >= 2)) {
           var pick = pickFromGroup(art);
           var sameShown = CardCore.cardId(pick.card) === S.shownId;
           if (!sameShown || ph === 'slab') {
@@ -456,7 +500,7 @@
         if (!one.best || one.confidence === 'weak') S.invert = !S.invert;   // light text on dark art: flip next time
         // Text agrees with what the artwork found? That's two independent readers saying the same card.
         var la = S.lastArt;
-        if (la && res.best && res.confidence !== 'weak' && la.d <= 28 &&
+        if (la && res.best && res.confidence !== 'weak' && la.d <= ArtHash.LOCK.likely &&
             la.ranked.slice(0, 5).some(function (x) { return x.card === res.best; })) res.confidence = 'sure';
         decide(res, manual, th, ph);
         diag();
@@ -506,34 +550,75 @@
     if (slab && (slab.grader || slab.grade)) badges += '<span class="badge grade">' + esc((slab.grader || 'Graded') + (slab.grade ? ' ' + slab.grade : '')) + '</span>';
     if (S.shownGroup) badges += '<span class="badge maybe">Same art in ' + group.length + ' sets: check the set symbol</span>';
     var year = String(c.set.date || '').slice(0, 4);
+    var ix = CardCore.index(), extra = { printings: ix ? SellingPoints.printings(ix.cards, c.name) : null };
     var html = '<div class="ci-top">' + (img ? '<img src="' + esc(img) + '" alt="">' : '') +
       '<div class="who"><div class="eyebrow">' + esc(c.set.name) + (year ? ' · ' + esc(year) : '') + '</div><h2>' + esc(c.name) + '</h2>' +
-      '<div class="meta">#' + esc(c.localId) + (c.set.off ? ' / ' + esc(c.set.off) : '') + ' <span id="ciRarity"></span></div>' +
       (badges ? '<div class="badges">' + badges + '</div>' : '') + '</div></div>' +
-      '<div class="talk" id="ciTalk">' + talkHtml(SellingPoints.build(null, c, slab), true) + '</div>' +
-      '<div id="ciMore"></div>' +
+      '<div id="ciStory"></div>' +
       '<div class="price-mini" id="ciPrice">Ballpark price loading</div>' +
       linksHtml(c, slab) + altsHtml(group && group.length > 1 ? { ranked: group.map(function (g) { return { card: g }; }).concat((res && res.ranked) || []) } : res, id);
     var box = $('cardInfo');
     box.innerHTML = html;
     box.scrollTop = 0;
     bindAlts(box);
+    var full = null, still = function () { return S.shownId === id; };
+    paintStory(null, c, slab, extra, true);
     CardCore.getCard(id).then(function (d) {
-      if (S.shownId !== id) return;
-      fillDetails(d, c, slab);
+      if (!still()) return;
+      full = d;
+      fillPrice(d);
+      paintStory(d, c, slab, extra, true);
+      var waits = [];
+      if (d.illustrator) waits.push(artistCards(d.illustrator).then(function (l) { extra.artistCards = l; }).catch(function () {}));
+      if (d.dexId && d.dexId[0]) waits.push(species(d.dexId[0]).then(function (s) { extra.species = s; }).catch(function () {}));
+      waits.forEach(function (w) { w.then(function () { if (still()) paintStory(full, c, slab, extra, true); }); });
+      Promise.all(waits).then(function () { if (still()) paintStory(full, c, slab, extra, false); });
     }).catch(function () {
-      if (S.shownId !== id) return;
+      if (!still()) return;
+      paintStory(null, c, slab, extra, false);
       $('ciPrice').textContent = 'More details need Wi-Fi';
     });
   }
 
-  // The main event: things to say about the card on stream.
-  function talkHtml(sp, loading) {
-    var h = '<div class="eyebrow">Talking points</div><ul>';
-    sp.lines.forEach(function (l) { h += '<li' + (l.big ? ' class="big"' : '') + '><span>' + esc(l.tag) + '</span>' + esc(l.text) + '</li>'; });
-    if (loading) h += '<li class="wait"><span>More</span>Pulling up details</li>';
-    return h + '</ul>';
+  // ---- the card story: facts, artist, fun facts (the main event of this panel) ----
+  var memo = { artist: {}, species: {} }, idMap = null;
+  function artistCards(name) {
+    var k = String(name).toLowerCase();
+    if (memo.artist[k]) return memo.artist[k];
+    var p = fetch('https://api.tcgdex.net/v2/en/illustrators/' + encodeURIComponent(name)).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (j) {
+        var ix = CardCore.index();
+        if (!idMap) { idMap = {}; ix.cards.forEach(function (c) { idMap[c.set.id + '-' + c.localId] = c; }); }
+        return (j.cards || []).map(function (x) { return idMap[x.id]; }).filter(Boolean);   // English printed cards only
+      });
+    memo.artist[k] = p; p.catch(function () { delete memo.artist[k]; });
+    return p;
   }
+  function species(dex) {
+    if (memo.species[dex]) return memo.species[dex];
+    var p = fetch('https://pokeapi.co/api/v2/pokemon-species/' + dex).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (s) { return { genera: s.genera, generation: s.generation, is_legendary: s.is_legendary, is_mythical: s.is_mythical, is_baby: s.is_baby, evolves_from_species: s.evolves_from_species }; });
+    memo.species[dex] = p; p.catch(function () { delete memo.species[dex]; });
+    return p;
+  }
+  function paintStory(d, c, slab, extra, loading) {
+    var el = $('ciStory');
+    if (!el) return;
+    var sp = SellingPoints.build(d, c, slab, null, extra), h = '';
+    h += '<div class="eyebrow">Card facts</div><div class="facts big">' +
+      sp.facts.map(function (f) { return '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>'; }).join('') + '</div>';
+    if (sp.artist) {
+      h += '<div class="artist"><div class="eyebrow">The artist</div><h3>' + esc(sp.artist.name) + '</h3>' +
+        (sp.artist.note ? '<p class="note">' + esc(cap1(sp.artist.note)) + '</p>' : '') +
+        sp.artist.lines.map(function (l) { return '<p>' + esc(l) + '</p>'; }).join('') + '</div>';
+    }
+    h += '<div class="talk"><div class="eyebrow">Fun facts to say</div><ul>' +
+      sp.fun.map(function (l) { return '<li' + (l.big ? ' class="big"' : '') + '>' + esc(l.text) + '</li>'; }).join('') +
+      (loading ? '<li class="wait">Pulling up more facts</li>' : '') + '</ul></div>';
+    if (sp.stats.length) h += '<div class="facts small">' + sp.stats.map(function (f) { return '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>'; }).join('') + '</div>';
+    el.innerHTML = h;
+  }
+  function cap1(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
   function linksHtml(c, slab) {
     var L = CardCore.lookupLinks({ name: c.name, localId: c.localId, set: { name: c.set.name } }, slab);
@@ -585,11 +670,8 @@
   S.lastThumbSafe = function () { var r = cardRect(); return r && $('cam').videoWidth ? thumb(r) : null; };
 
 
-  function fillDetails(d, c, slab) {
+  function fillPrice(d) {
     var p = CardCore.priceSummary(d), el = $('ciPrice'), main = p.tcg[0];
-    if (d.rarity) $('ciRarity').textContent = '· ' + d.rarity;
-    var sp = SellingPoints.build(d, c, slab);
-    $('ciTalk').innerHTML = talkHtml(sp, false);
     // Price is only a ballpark for an auction, so it stays small.
     if (main) {
       el.textContent = 'Ballpark: ' + money(main.market) + ' raw (' + main.label + ', TCGplayer market)';
@@ -598,7 +680,6 @@
     } else {
       el.textContent = 'No ballpark price listed';
     }
-    $('ciMore').innerHTML = sp.stats.length ? '<div class="facts">' + sp.stats.map(function (f) { return '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>'; }).join('') + '</div>' : '';
   }
 
   function diag() {
