@@ -1,16 +1,33 @@
-/* Filthy Hits Stream Tools - CARD SCANNER.
- * Camera stays on. Every few seconds (or on SCAN) it reads the card's NAME (top strip)
- * and COLLECTOR NUMBER (bottom strip) on the phone, then looks the card up on TCGdex.
+/* Filthy Hits Stream Tools - CARD SCANNER (v2).
+ * The camera stays on and reads constantly (no button needed):
+ *  - two text readers run side by side: one reads the NAME strip, one reads the NUMBER strip
+ *  - what they read is matched against an offline index of every English Pokemon card (instant)
+ *  - the card shows the moment it's matched; the price fills in from TCGdex a moment later
+ *  - once a card is locked, the reader rests until the picture changes (new card)
+ * SLAB mode reads a graded slab's label (name, number, grade, cert) instead.
  */
 (function () {
   'use strict';
   var TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
-  var AUTO_MS = 3000;
   var $ = FH.$, esc = FH.esc;
-  var S = { stream: null, worker: null, busy: false, timer: null, active: false, lastId: null };
+  var S = {
+    stream: null, track: null, wp: null, workers: null, busy: false, timer: null, active: false,
+    shownId: null, lockThumb: null, prevId: null, prevWeak: null, invert: false, torch: false,
+    last: { nameText: '', numText: '', ms: 0 }, frames: 0, fake: null,
+    ev: { card: new CardCore.Evidence(), slab: new CardCore.Evidence() }, prevThumb: null,
+    alt: 'slab', slabHint: false, slabInfo: {}, phase: 'card', obj: null
+  };
 
-  function status(t) { $('scanStatus').textContent = t; }
+  // ---------- status ----------
+  function status(t, kind) {
+    $('scanStatus').textContent = t;
+    var chip = $('scanChip'), g = $('guide');
+    chip.className = 'chip' + (kind ? ' ' + kind : '');
+    g.classList.toggle('reading', kind === 'reading');
+    g.classList.toggle('locked', kind === 'locked');
+  }
 
+  // ---------- text readers ----------
   function loadScript(src) {
     return new Promise(function (res, rej) {
       if (window.Tesseract) return res();
@@ -21,246 +38,502 @@
       document.head.appendChild(s);
     });
   }
-
-  function getWorker() {
-    if (S.worker) return Promise.resolve(S.worker);
-    status('Warming up the card reader. The first time takes about a minute...');
-    return loadScript(TESS_URL)
-      .then(function () { return window.Tesseract.createWorker('eng'); })
-      .then(function (w) { S.worker = w; return w; });
+  function workers() {
+    if (S.workers) return Promise.resolve(S.workers);
+    if (S.wp) return S.wp;
+    S.wp = loadScript(TESS_URL).then(function () {
+      var T = window.Tesseract;
+      var numW = function () {
+        return T.createWorker('eng', 1).then(function (w) {
+          return w.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZ' })
+            .then(function () { return w; });
+        });
+      };
+      return Promise.all([
+        T.createWorker('eng', 1).then(function (w) {
+          return w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }).then(function () { return w; });
+        }),
+        numW(), numW()
+      ]);
+    }).then(function (ws) {
+      S.workers = { name: ws[0], numL: ws[1], numR: ws[2] };
+      return S.workers;
+    });
+    S.wp.catch(function () { S.wp = null; });
+    return S.wp;
+  }
+  function read(w, canvas) {
+    return w.recognize(canvas).then(function (r) { return (r && r.data && r.data.text) || ''; });
   }
 
+  // ---------- camera ----------
   function startCamera() {
     var msg = $('camMsg');
+    if (S.stream) return Promise.resolve(true);
+    if (S.fake) return Promise.resolve(fakeStream(S.fake));
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      msg.textContent = 'OPEN THE APP FROM ITS HTTPS LINK TO USE THE CAMERA';
+      msg.textContent = 'Open the app from its home-screen icon to use the camera';
       msg.hidden = false;
       return Promise.resolve(false);
     }
-    if (S.stream) return Promise.resolve(true);
     return navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } }
     }).then(function (stream) {
-      S.stream = stream;
-      var v = $('cam');
-      v.srcObject = stream;
-      var p = v.play();
-      if (p && p.catch) p.catch(function () {});
+      useStream(stream);
       msg.hidden = true;
       return true;
     }).catch(function () {
-      msg.textContent = 'TAP TO TURN ON CAMERA';
+      msg.textContent = 'Tap to turn on the camera';
       msg.hidden = false;
       return false;
     });
   }
+  function useStream(stream) {
+    S.stream = stream;
+    S.track = stream.getVideoTracks()[0] || null;
+    var v = $('cam');
+    v.srcObject = stream;
+    var p = v.play();
+    if (p && p.catch) p.catch(function () {});
+    var caps = S.track && S.track.getCapabilities ? S.track.getCapabilities() : {};
+    try {
+      if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) S.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {});
+    } catch (e) { /* fine */ }
+    $('torch').hidden = !(caps && caps.torch);
+  }
+  function toggleTorch() {
+    if (!S.track) return;
+    S.torch = !S.torch;
+    S.track.applyConstraints({ advanced: [{ torch: S.torch }] }).then(function () {
+      $('torch').classList.toggle('on', S.torch);
+    }).catch(function () { S.torch = false; $('torch').classList.remove('on'); });
+  }
 
-  // Where the on-screen guide box sits in the real video pixels (video uses object-fit: cover).
-  function cardRect() {
+  // Test mode (?fake=image-url): a synthetic camera that holds a card image in the frame.
+  function fakeStream(url) {
+    var c = document.createElement('canvas');
+    c.width = 1080; c.height = 1920;
+    var g = c.getContext('2d'), img = new Image();
+    img.crossOrigin = 'anonymous';
+    var state = { img: img, ok: false };
+    S.fakeState = state;
+    img.onload = function () { state.ok = true; };
+    img.src = url;
+    function paint() {
+      g.fillStyle = '#2a2622'; g.fillRect(0, 0, c.width, c.height);
+      var r = cardRect(true);
+      if (state.ok && r) {
+        g.save();
+        g.translate(r.x + r.w / 2, r.y + r.h / 2);
+        g.rotate(state.rot != null ? state.rot : 0.02);
+        g.filter = 'blur(' + (state.blur != null ? state.blur : 0.7) + 'px) brightness(0.93) contrast(0.92)';
+        var k = state.scale || 0.95;
+        if (state.slab) {
+          // Synthetic graded slab: plastic case, label on top, card below.
+          var SH = r.h * k, SW = SH * 0.6, x0 = -SW / 2, y0 = -SH / 2;
+          g.fillStyle = '#c9d2d6'; g.fillRect(x0, y0, SW, SH);
+          g.fillStyle = '#dfe6e9'; g.fillRect(x0 + SW * 0.03, y0 + SH * 0.02, SW * 0.94, SH * 0.96);
+          var lh = SH * 0.2, sl = state.slab;
+          g.fillStyle = '#ffffff'; g.fillRect(x0 + SW * 0.05, y0 + SH * 0.03, SW * 0.9, lh);
+          g.strokeStyle = sl.color || '#c8102e'; g.lineWidth = SH * 0.008; g.strokeRect(x0 + SW * 0.05, y0 + SH * 0.03, SW * 0.9, lh);
+          g.fillStyle = '#111'; g.textBaseline = 'top';
+          var fsz = SH * 0.026;
+          (sl.lines || []).forEach(function (t, li) {
+            g.font = (li === 0 ? 'bold ' : '') + fsz + 'px Arial, Helvetica, sans-serif';
+            g.fillText(t, x0 + SW * 0.09, y0 + SH * 0.05 + li * fsz * 1.35);
+          });
+          var cw = SW * 0.86, ch = cw * 88 / 63;
+          g.drawImage(state.img, -cw / 2, y0 + SH * 0.25 + (SH * 0.72 - ch) / 2, cw, ch);
+        } else {
+          g.drawImage(state.img, -r.w * k / 2, -r.h * k / 2, r.w * k, r.h * k);
+        }
+        g.restore();
+      }
+      setTimeout(paint, 66);
+    }
+    paint();
+    useStream(c.captureStream(15));
+    $('camMsg').hidden = true;
+    return true;
+  }
+
+  // Where the on-screen frame sits in the real video pixels (video uses object-fit: cover).
+  function cardRect(forFake) {
     var v = $('cam'), box = $('camBox').getBoundingClientRect(), g = $('guide').getBoundingClientRect();
-    var vw = v.videoWidth, vh = v.videoHeight;
-    if (!vw || !vh) return null;
+    var vw = forFake ? 1080 : v.videoWidth, vh = forFake ? 1920 : v.videoHeight;
+    if (!vw || !vh || !box.width) return null;
     var scale = Math.max(box.width / vw, box.height / vh);
     var ox = (box.width - vw * scale) / 2, oy = (box.height - vh * scale) / 2;
     var x = (g.left - box.left - ox) / scale, y = (g.top - box.top - oy) / scale;
     return { x: Math.max(0, x), y: Math.max(0, y), w: Math.min(vw, g.width / scale), h: Math.min(vh, g.height / scale) };
   }
 
-  // Cut a strip of the card out, enlarge it and boost contrast for the text reader.
-  function grab(r, fx0, fy0, fx1, fy1, targetW, invert) {
+  // Cut a strip out of the card, enlarge it, stretch the contrast for the reader.
+  // bin=true also turns it into crisp black-on-white (local threshold), best for tiny numbers on busy art.
+  function grab(r, fx0, fy0, fx1, fy1, targetW, invert, bin) {
     var v = $('cam');
     var sx = r.x + r.w * fx0, sy = r.y + r.h * fy0, sw = r.w * (fx1 - fx0), sh = r.h * (fy1 - fy0);
-    var k = targetW / sw;
+    var vw = v.videoWidth, vh = v.videoHeight;
+    if (sx < 0) { sw += sx; sx = 0; }
+    if (sy < 0) { sh += sy; sy = 0; }
+    if (sx + sw > vw) sw = vw - sx;
+    if (sy + sh > vh) sh = vh - sy;
+    var k = Math.min(4, targetW / sw);
     var c = document.createElement('canvas');
-    c.width = Math.round(sw * k); c.height = Math.round(sh * k);
-    var g = c.getContext('2d');
+    c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+    var g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high';
     g.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
-    var img = g.getImageData(0, 0, c.width, c.height), d = img.data;
-    for (var i = 0; i < d.length; i += 4) {
-      var y = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
-      y = (y - 128) * 1.7 + 128;
-      if (invert) y = 255 - y;
-      y = y < 0 ? 0 : y > 255 ? 255 : y;
-      d[i] = d[i + 1] = d[i + 2] = y;
+    var img = g.getImageData(0, 0, c.width, c.height), d = img.data, n = d.length / 4, i;
+    var hist = new Uint32Array(256), Y = new Uint8ClampedArray(n);
+    for (i = 0; i < n; i++) {
+      var y = (0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2]) | 0;
+      Y[i] = y; hist[y]++;
+    }
+    var lo = 0, hi = 255, acc = 0, cut = n * 0.02;
+    for (lo = 0; lo < 255 && (acc += hist[lo]) < cut; lo++);
+    acc = 0;
+    for (hi = 255; hi > 0 && (acc += hist[hi]) < cut; hi--);
+    var span = Math.max(30, hi - lo);
+    for (i = 0; i < n; i++) {
+      var o = (Y[i] - lo) * 255 / span;
+      if (invert) o = 255 - o;
+      Y[i] = o < 0 ? 0 : o > 255 ? 255 : o;
+    }
+    if (bin) {
+      // Bradley local threshold with an integral image.
+      var W = c.width, H = c.height, I = new Float64Array((W + 1) * (H + 1)), x, yy;
+      for (yy = 1; yy <= H; yy++) {
+        var rs = 0;
+        for (x = 1; x <= W; x++) { rs += Y[(yy - 1) * W + x - 1]; I[yy * (W + 1) + x] = I[(yy - 1) * (W + 1) + x] + rs; }
+      }
+      var s2 = Math.max(8, Math.round(Math.min(W, H * 4) / 10)) >> 1;
+      var B = new Uint8ClampedArray(n);
+      for (yy = 0; yy < H; yy++) {
+        var y0 = Math.max(0, yy - s2), y1 = Math.min(H - 1, yy + s2);
+        for (x = 0; x < W; x++) {
+          var x0 = Math.max(0, x - s2), x1 = Math.min(W - 1, x + s2);
+          var cnt = (x1 - x0 + 1) * (y1 - y0 + 1);
+          var sum = I[(y1 + 1) * (W + 1) + x1 + 1] - I[y0 * (W + 1) + x1 + 1] - I[(y1 + 1) * (W + 1) + x0] + I[y0 * (W + 1) + x0];
+          B[yy * W + x] = Y[yy * W + x] * cnt < sum * 0.85 ? 0 : 255;
+        }
+      }
+      Y = B;
+    }
+    for (i = 0; i < n; i++) {
+      d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = Y[i];
     }
     g.putImageData(img, 0, 0);
     return c;
   }
 
-  function read(w, canvas) { return w.recognize(canvas).then(function (r) { return (r && r.data && r.data.text) || ''; }); }
+  // Find the real card/slab edges inside (a little beyond) the frame. Returns a rect or null.
+  function detect(r) {
+    var v = $('cam'), vw = v.videoWidth, vh = v.videoHeight;
+    var px = r.w * 0.08, py = r.h * 0.05;
+    var R = { x: Math.max(0, r.x - px), y: Math.max(0, r.y - py) };
+    R.w = Math.min(vw - R.x, r.w + 2 * px); R.h = Math.min(vh - R.y, r.h + 2 * py);
+    var W = 120, H = Math.round(W * R.h / R.w);
+    var c = detect.c || (detect.c = document.createElement('canvas'));
+    c.width = W; c.height = H;
+    var g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(v, R.x, R.y, R.w, R.h, 0, 0, W, H);
+    var d = g.getImageData(0, 0, W, H).data, Y = new Float32Array(W * H), i, x, y;
+    for (i = 0; i < W * H; i++) Y[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2];
+    var col = new Float32Array(W), row = new Float32Array(H);
+    for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+      col[x] += Math.abs(Y[y * W + x + 1] - Y[y * W + x - 1]);
+      row[y] += Math.abs(Y[(y + 1) * W + x] - Y[(y - 1) * W + x]);
+    }
+    function peak(a, from, to) {
+      var best = -1, bv = 0;
+      for (var j = from; j < to; j++) if (a[j] > bv) { bv = a[j]; best = j; }
+      var srt = Array.prototype.slice.call(a).sort(function (p, q) { return p - q; }), med = srt[srt.length >> 1] || 1;
+      return bv > med * 1.9 ? best : -1;
+    }
+    var L = peak(col, 1, Math.round(W * 0.34)), Rt = peak(col, Math.round(W * 0.66), W - 1);
+    var T = peak(row, 1, Math.round(H * 0.3)), Bm = peak(row, Math.round(H * 0.7), H - 1);
+    if (L < 0 || Rt < 0 || T < 0 || Bm < 0) return null;
+    var o = { x: R.x + L * R.w / W, y: R.y + T * R.h / H, w: (Rt - L) * R.w / W, h: (Bm - T) * R.h / H };
+    o.aspect = o.w / o.h;
+    if (o.aspect < 0.5 || o.aspect > 0.82 || o.w * o.h < r.w * r.h * 0.4) return null;
+    return o;
+  }
+
+  // Tiny greyscale picture of the frame, to notice when a new card arrives.
+  function thumb(r) {
+    var c = thumb.c || (thumb.c = document.createElement('canvas'));
+    c.width = 18; c.height = 26;
+    var g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage($('cam'), r.x, r.y, r.w, r.h, 0, 0, 18, 26);
+    var d = g.getImageData(0, 0, 18, 26).data, out = new Uint8Array(18 * 26);
+    for (var i = 0; i < out.length; i++) out[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+    return out;
+  }
+  function diff(a, b) {
+    if (!a || !b) return 999;
+    var s = 0;
+    for (var i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]);
+    return s / a.length;
+  }
+  function flatness(t) {
+    var m = 0, v = 0, i;
+    for (i = 0; i < t.length; i++) m += t[i];
+    m /= t.length;
+    for (i = 0; i < t.length; i++) v += (t[i] - m) * (t[i] - m);
+    return Math.sqrt(v / t.length);
+  }
+
+  // ---------- one look at the card ----------
+  // Raw card or graded slab? Slabs are taller and narrower, and their label says PSA/CGC/TAG/GEM MT...
+  function pickPhase(o) {
+    if (S.slabHint) return 'slab';
+    var tries = S.ev.card.n + S.ev.slab.n;
+    if (tries >= 3 && tries % 3 === 2) return S.ev.card.n >= S.ev.slab.n ? 'slab' : 'card';   // not landing? try the other kind
+    if (o && o.aspect < 0.655) return 'slab';
+    if (o && o.aspect > 0.685) return 'card';
+    S.alt = S.alt === 'card' ? 'slab' : 'card';
+    return S.alt;
+  }
+  var SLAB_WORDS = /\b(PSA|CGC|TAG|BGS|BECKETT|SGC|GEM\s*M|PRISTINE|NM-MT|MINT\s*\d|CERT)/i;
+
+  function newObject() {
+    S.ev.card.reset(); S.ev.slab.reset();
+    S.slabHint = false; S.slabInfo = {}; S.prevId = null; S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } };
+    S.gen = (S.gen || 0) + 1;
+  }
 
   function scanOnce(manual) {
     if (S.busy) return Promise.resolve();
     S.busy = true;
-    $('scanning').hidden = false;
-    var parsed;
+    var t0 = Date.now(), r, th, gen;
     return (S.stream ? Promise.resolve(true) : startCamera()).then(function (ok) {
-      if (!ok) throw new Error('Camera is off. Tap the camera box to turn it on.');
-      return getWorker();
-    }).then(function (w) {
-      var r = cardRect();
-      if (!r) throw new Error('Camera is still starting...');
-      var nameC = grab(r, 0.03, 0.02, 0.78, 0.15, 900, false);
-      var numC = grab(r, 0.0, 0.85, 1.0, 0.99, 1400, false);
-      return read(w, nameC).then(function (t1) {
-        return read(w, numC).then(function (t2) {
-          parsed = CardCore.parseOcr(t1, t2);
-          if (parsed.number) return parsed;
-          // Light text on dark cards: try again inverted.
-          return read(w, grab(r, 0.0, 0.85, 1.0, 0.99, 1400, true)).then(function (t3) {
-            var p2 = CardCore.parseNumber(t3);
-            parsed.number = p2.number; parsed.total = p2.total;
-            if (!parsed.names.length) {
-              return read(w, grab(r, 0.03, 0.02, 0.78, 0.15, 900, true)).then(function (t4) {
-                parsed.names = CardCore.parseName(t4);
-                return parsed;
-              });
-            }
-            return parsed;
-          });
-        });
-      });
-    }).then(function (p) {
-      if (!p.names.length) {
-        status(manual ? "Couldn't read the name. Fill the box with the card and hold still." : 'Looking for a card...');
-        return null;
+      if (!ok) throw new Error('Camera is off. Tap the camera to turn it on.');
+      return Promise.all([workers(), FH.cardIndex]);
+    }).then(function (all) {
+      if (S.ignoreUntil && Date.now() < S.ignoreUntil) return 'settling';
+      var w = all[0];
+      r = cardRect();
+      if (!r || !$('cam').videoWidth) throw new Error('Camera is starting');
+      th = thumb(r);
+      if (!manual && S.shownId && diff(th, S.lockThumb) < 9) return 'same';      // same card still there
+      if (!manual && flatness(th) < 7) { newObject(); S.prevThumb = th; if (!S.shownId) status('Hold a card or slab inside the frame'); return 'empty'; }
+      if (diff(th, S.prevThumb) > 16) newObject();                                   // quick swap to another card
+      else if (S.shownId && S.lockThumb && !S.movedOn) { newObject(); S.movedOn = true; } // locked card moved away
+      S.prevThumb = th;
+      gen = S.gen;
+      status(manual ? 'Reading the card' : 'Reading', 'reading');
+      var inv = S.invert;
+      var o = detect(r);
+      S.obj = o;
+      var box = o || r, ph = pickPhase(o);
+      S.phase = ph;
+      var a, bl, br;
+      if (ph === 'slab') {
+        a = grab(box, 0.02, 0.01, 0.98, 0.27, 1300, false, false);
+        bl = grab(box, 0.05, 0.9, 0.56, 0.975, 1500, inv, false);
+        br = grab(box, 0.44, 0.9, 0.95, 0.975, 1500, inv, false);
+      } else {
+        a = grab(box, 0.03, 0.012, 0.86, 0.15, 1000, inv && S.frames % 4 === 1, false);
+        bl = grab(box, 0.0, 0.915, 0.58, 0.995, 1500, inv, false);
+        br = grab(box, 0.42, 0.915, 1.0, 0.995, 1500, inv, false);
       }
-      status('Reading: ' + p.names[0] + (p.number ? ' #' + p.number : '') + ' ... looking it up');
-      return CardCore.identify(p).then(function (res) { show(res, manual, p); });
+      S.crops = [a, bl, br];
+      return Promise.all([read(w.name, a), read(w.numL, bl), read(w.numR, br)]).then(function (txt) {
+        if (gen !== S.gen) return null;          // the card changed while this frame was being read
+        var numText = txt[1] + '\n' + txt[2];
+        S.last = { nameText: txt[0], numText: numText, ms: Date.now() - t0, invert: inv, phase: ph, found: !!o };
+        S.frames++;
+        if (ph === 'card' && SLAB_WORDS.test(txt[0])) S.slabHint = true;
+        var one = ph === 'slab' ? CardCore.matchSlab(txt[0], numText) : CardCore.matchCard({ nameText: txt[0], numText: numText });
+        // No real slab label seen (no grader, grade or cert)? Then judge it as a raw card: slab set-name scoring
+        // must never push a raw card over the line (stress test: blurry Minccino locked as a trainer-kit card).
+        if (ph === 'slab' && !(one.slab && (one.slab.grader || one.slab.grade || one.slab.cert)) && !S.slabHint) {
+          one = CardCore.matchCard({ nameText: txt[0], numText: numText });
+        }
+        if (ph === 'slab') {
+          if (one.slab && (one.slab.grader || one.slab.grade || one.slab.cert)) S.slabHint = true;
+          ['grader', 'grade', 'cert', 'gradeLabel'].forEach(function (k) { if (one.slab && one.slab[k]) S.slabInfo[k] = one.slab[k]; });
+        }
+        var res = S.ev[ph].add(one);
+        if (ph === 'slab') res.slab = S.slabInfo;
+        if (!one.best || one.confidence === 'weak') S.invert = !S.invert;   // light text on dark art: flip next time
+        decide(res, manual, th, ph);
+        diag();
+        return res;
+      });
     }).catch(function (e) {
-      status(e.message || 'Something went wrong. Try SCAN again.');
-    }).then(function () {
+      status(e.message || 'Something went wrong. Try again.');
+    }).then(function (x) {
       S.busy = false;
-      $('scanning').hidden = true;
+      return x;
     });
   }
 
-  function show(res, manual, p) {
-    if (!res) {
-      status(manual ? 'No match for "' + p.names[0] + '". Try TYPE IT.' : 'Looking for a card...');
+  function decide(res, manual, th, ph) {
+    var c = res.best, id = c ? CardCore.cardId(c) : null;
+    // Count how many reads (of this kind: raw or slab) agreed on the same best card.
+    var A = (S.agreeBy || (S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } }))[ph || 'card'];
+    if (c && res.confidence !== 'weak') { if (A.id === id) A.n++; else { A.id = id; A.n = 1; } }
+    if (c && (res.confidence === 'sure' || (res.confidence === 'likely' && A.id === id && A.n >= 3))) {
+      S.lockThumb = th;
+      S.movedOn = false;
+      status('Got it', 'locked');
+      if (id !== S.shownId || (res.slab && (res.slab.grade || res.slab.cert) && !S.shownSlab)) render(c, res, 'sure');
       return;
     }
-    if (res.card) {
-      if (res.card.id === S.lastId) { status('Still showing ' + res.card.name + '.'); return; }
-      renderCard(res.card, res.others || []);
-      status(res.confidence === 'sure' ? 'Got it.' : 'Best match. Wrong one? Tap the right set below.');
-      return;
-    }
-    // No collector number read: only take over the screen when they pressed SCAN.
-    if (!manual) { status('Hold steady so the number at the bottom is readable...'); return; }
-    renderChoices(res.choices, 'Which one is it? (Couldn\'t read the number.)');
+    if (c && res.confidence === 'likely') { status('Almost there, hold still', 'reading'); return; }
+    // Not certain: never guess on screen. Keep the last card up and keep reading.
+    status(manual ? 'Not sure yet. Hold it still, or tap Type it.' : (S.shownId ? 'Reading the new card' : 'Hold still, bottom edge in view'), 'reading');
   }
 
+  // ---------- showing a card ----------
   function money(v, unit) {
     if (v == null || isNaN(v)) return '-';
-    return (unit === 'EUR' ? '€' : '$') + Number(v).toFixed(2);
+    var n = Number(v);
+    return (unit === 'EUR' ? '€' : '$') + (n >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 0 }) : n.toFixed(2));
   }
 
-  function renderCard(card, others) {
-    S.lastId = card.id;
-    var p = CardCore.priceSummary(card);
-    var links = CardCore.lookupLinks(card);
-    var set = card.set || {};
-    var count = set.cardCount && set.cardCount.official ? '/' + set.cardCount.official : '';
-    var img = CardCore.imageUrl(card, 'low');
-    var main = p.tcg[0];
-    var html = '';
-    html += '<div class="ci-top">' + (img ? '<img src="' + esc(img) + '" alt="">' : '') +
-      '<div><h2>' + esc(card.name) + '</h2>' +
-      '<div class="meta">' + esc(set.name || '') + ' &middot; #' + esc(card.localId) + esc(count) + '</div>' +
-      '<div class="meta">' + esc(card.rarity || '') + '</div></div></div>';
-    if (main) {
-      html += '<div class="price-main"><b>' + money(main.market) + '</b><span>' + esc(main.label) + ' market price</span></div>';
-      if (p.tcg.length > 1) {
-        html += '<div class="variants">' + p.tcg.slice(1).map(function (t) {
-          return '<div><b>' + money(t.market) + '</b><span>' + esc(t.label) + '</span></div>';
-        }).join('') + '</div>';
-      }
-      html += '<div class="fine">Range ' + money(main.low) + ' to ' + money(main.high) + ' &middot; TCGplayer' +
-        (p.tcgUpdated ? ', updated ' + new Date(p.tcgUpdated).toLocaleDateString() : '') + '</div>';
-    } else {
-      html += '<div class="price-main"><b>No US price yet</b><span>Check eBay sold below</span></div>';
-    }
-    var facts = [];
-    if (p.cardmarket && p.cardmarket.trend != null) facts.push(['Europe trend', money(p.cardmarket.trend, 'EUR')]);
-    if (card.hp) facts.push(['HP', card.hp]);
-    if (card.types && card.types.length) facts.push(['Type', card.types.join(', ')]);
-    if (card.stage) facts.push(['Stage', card.stage]);
-    if (card.illustrator) facts.push(['Artist', card.illustrator]);
-    if (facts.length) {
-      html += '<div class="facts">' + facts.map(function (f) {
-        return '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>';
-      }).join('') + '</div>';
-    }
-    html += '<div class="links">' +
-      '<a href="' + esc(links.ebaySold) + '" target="_blank" rel="noopener">EBAY SOLD</a>' +
-      '<a href="' + esc(links.priceCharting) + '" target="_blank" rel="noopener">GRADED PRICES</a>' +
-      '<a href="' + esc(links.psaPop) + '" target="_blank" rel="noopener">PSA POP</a></div>';
-    if (others.length) {
-      html += '<div class="fine">Not this set? Tap:</div><div class="others">' + others.map(function (o) {
-        return '<button data-id="' + esc(o.id) + '">' + esc((o.set && o.set.name) || o.id) + '</button>';
-      }).join('') + '</div>';
-    }
+  function render(c, res, confidence) {
+    var id = CardCore.cardId(c);
+    S.shownId = id;
+    var slab = res && res.slab;
+    S.shownSlab = !!(slab && (slab.grade || slab.cert));
+    var img = CardCore.indexImage(c, 'low');
+    var badges = '';
+    if (slab && (slab.grader || slab.grade)) badges += '<span class="badge grade">' + esc((slab.grader || 'Graded') + (slab.grade ? ' ' + slab.grade : '')) + '</span>';
+    if (confidence && confidence !== 'sure') badges += '<span class="badge maybe">Best match</span>';
+    var html = '<div class="ci-top">' + (img ? '<img src="' + esc(img) + '" alt="">' : '') +
+      '<div class="who"><div class="eyebrow">' + esc(c.set.name) + '</div><h2>' + esc(c.name) + '</h2>' +
+      '<div class="meta">#' + esc(c.localId) + (c.set.off ? ' / ' + esc(c.set.off) : '') + ' <span id="ciRarity"></span></div>' +
+      (badges ? '<div class="badges">' + badges + '</div>' : '') + '</div></div>' +
+      '<div class="price-main loading" id="ciPrice"><b>$ . . .</b><span>Getting price</span></div>' +
+      '<div id="ciMore"></div>' + linksHtml(c, slab) + altsHtml(res, id);
     var box = $('cardInfo');
     box.innerHTML = html;
-    Array.prototype.forEach.call(box.querySelectorAll('.others button'), function (b) {
-      b.onclick = function () { pick(b.getAttribute('data-id')); };
+    bindAlts(box);
+    CardCore.getCard(id).then(function (d) {
+      if (S.shownId !== id) return;
+      fillPrices(d);
+    }).catch(function () {
+      if (S.shownId !== id) return;
+      var p = $('ciPrice');
+      p.classList.remove('loading');
+      p.innerHTML = '<b>-</b><span>No price right now. Check the Wi-Fi, or tap eBay sold.</span>';
     });
   }
 
-  function pick(id) {
-    status('Loading...');
-    CardCore.getCard(id).then(function (c) { S.lastId = null; renderCard(c, []); status('Got it.'); FH.closeSheet(); })
-      .catch(function () { status('Could not load that card. Check the Wi-Fi.'); });
+  function linksHtml(c, slab) {
+    var L = CardCore.lookupLinks({ name: c.name, localId: c.localId, set: { name: c.set.name } }, slab);
+    var h = '<div class="links">';
+    if (L.cert) h += '<a class="key" href="' + esc(L.cert) + '" target="_blank" rel="noopener">Cert &amp; pop</a>';
+    h += '<a class="' + (L.cert ? '' : 'key') + '" href="' + esc(L.ebaySold) + '" target="_blank" rel="noopener">eBay sold</a>' +
+      '<a href="' + esc(L.priceCharting) + '" target="_blank" rel="noopener">Graded prices</a>';
+    if (!L.cert) h += '<a href="' + esc(L.psaPop) + '" target="_blank" rel="noopener">PSA pop</a>';
+    return h + '</div>';
   }
 
-  function choiceTiles(list) {
-    return '<div class="choices">' + list.map(function (c) {
-      var img = c.image ? c.image + '/low.png' : '';
-      var label = c.name + ' #' + c.localId + (c.set && c.set.name ? ' (' + c.set.name + ')' : '');
-      return '<button data-id="' + esc(c.id) + '">' + (img ? '<img src="' + esc(img) + '" alt="">' : '') +
-        '<span>' + esc(label) + '</span></button>';
-    }).join('') + '</div>';
+  function altsHtml(res, id) {
+    var seen = {}, list = [];
+    ((res && res.ranked) || []).forEach(function (x) {
+      var k = CardCore.cardId(x.card);
+      if (k === id || seen[k] || list.length >= 8) return;
+      seen[k] = true; list.push(x.card);
+    });
+    if (!list.length) return '';
+    return '<div class="alts"><div class="eyebrow">Wrong card? Tap the right one</div><div class="alt-row">' + tiles(list) + '</div></div>';
+  }
+  function tiles(list) {
+    return list.map(function (c) {
+      var img = CardCore.indexImage(c, 'low');
+      return '<button data-id="' + esc(CardCore.cardId(c)) + '">' + (img ? '<img loading="lazy" src="' + esc(img) + '" alt="">' : '') +
+        '<span>' + esc(c.set.name) + '<br>#' + esc(c.localId) + '</span></button>';
+    }).join('');
+  }
+  function byId(id) {
+    var ix = CardCore.index();
+    if (!ix) return null;
+    var dash = id.lastIndexOf('-');
+    var setId = id.slice(0, dash), local = id.slice(dash + 1);
+    for (var i = 0; i < ix.cards.length; i++) if (ix.cards[i].set.id === setId && ix.cards[i].localId === local) return ix.cards[i];
+    return null;
+  }
+  function bindAlts(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('.alt-row button, .choices button'), function (b) {
+      b.onclick = function () {
+        var c = byId(b.getAttribute('data-id'));
+        if (!c) return;
+        FH.closeSheet();
+        render(c, null, 'sure');
+        S.lockThumb = S.lastThumbSafe();
+        status('Got it', 'locked');
+      };
+    });
+  }
+  S.lastThumbSafe = function () { var r = cardRect(); return r && $('cam').videoWidth ? thumb(r) : null; };
+
+
+  function fillPrices(d) {
+    var p = CardCore.priceSummary(d), el = $('ciPrice'), main = p.tcg[0];
+    el.classList.remove('loading');
+    if (d.rarity) $('ciRarity').textContent = '· ' + d.rarity;
+    if (main) {
+      el.innerHTML = '<b>' + money(main.market) + '</b><span>' + esc(main.label) + ' · market</span>';
+    } else if (p.cardmarket && p.cardmarket.trend != null) {
+      el.innerHTML = '<b>' + money(p.cardmarket.trend, 'EUR') + '</b><span>Europe trend · no US price yet</span>';
+    } else {
+      el.innerHTML = '<b>-</b><span>No price listed yet. Tap eBay sold.</span>';
+    }
+    var rows = '';
+    p.tcg.slice(1).forEach(function (t) { rows += '<tr><td>' + esc(t.label) + '</td><td>' + money(t.market) + '</td></tr>'; });
+    if (main && (main.low != null || main.high != null)) rows += '<tr><td>' + esc(main.label) + ' range</td><td>' + money(main.low) + ' – ' + money(main.high) + '</td></tr>';
+    if (main && p.cardmarket && p.cardmarket.trend != null) rows += '<tr><td>Europe trend</td><td>' + money(p.cardmarket.trend, 'EUR') + '</td></tr>';
+    var facts = [];
+    if (d.hp) facts.push(['HP', d.hp]);
+    if (d.types && d.types.length) facts.push(['Type', d.types.join(', ')]);
+    if (d.stage) facts.push(['Stage', d.stage]);
+    if (d.illustrator) facts.push(['Artist', d.illustrator]);
+    if (d.set && d.set.releaseDate) facts.push(['Released', String(d.set.releaseDate).slice(0, 4)]);
+    var html = '';
+    if (rows) html += '<table class="vtable">' + rows + '</table>';
+    if (facts.length) html += '<div class="facts">' + facts.map(function (f) { return '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>'; }).join('') + '</div>';
+    if (p.tcgUpdated) html += '<div class="fine">TCGplayer prices, updated ' + esc(new Date(p.tcgUpdated).toLocaleDateString()) + '</div>';
+    $('ciMore').innerHTML = html;
   }
 
-  function bindChoices(root) {
-    Array.prototype.forEach.call(root.querySelectorAll('.choices button'), function (b) {
-      b.onclick = function () { pick(b.getAttribute('data-id')); };
+  function diag() {
+    var on = !!FH.settings.scanDiag, el = $('scanDiag');
+    if (!on) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'scanDiag'; el.className = 'diag'; $('cardInfo').parentNode.insertBefore(el, $('cardInfo').nextSibling); }
+    el.textContent = 'frame ' + S.frames + ' · ' + S.last.phase + (S.last.found ? ' (edges found)' : ' (frame)') + ' · read in ' + S.last.ms + 'ms' +
+      (S.last.invert ? ' (inverted)' : '') + '\nTOP: ' + S.last.nameText.trim() + '\nBOTTOM: ' + S.last.numText.trim();
+    (S.crops || []).forEach(function (c) {
+      var im = document.createElement('img');
+      im.src = c.toDataURL('image/png');
+      im.style.cssText = 'display:block;max-width:100%;margin-top:4px;border:1px solid #333;background:#fff';
+      el.appendChild(im);
     });
   }
 
-  function renderChoices(list, title) {
-    FH.openSheet(title || 'WHICH ONE?', choiceTiles(list), bindChoices);
-  }
-
+  // ---------- typing ----------
   function typeIt() {
-    FH.openSheet('TYPE IT IN',
+    FH.openSheet('Find a card',
       '<label class="field">Card name<input id="tName" autocomplete="off" autocapitalize="words" placeholder="Charizard"></label>' +
-      '<label class="field">Number on the bottom (optional)<input id="tNum" inputmode="text" autocomplete="off" placeholder="4/102"></label>' +
-      '<button class="big" id="tGo">FIND IT</button><div id="tOut"></div>',
+      '<label class="field">Number on the bottom (optional)<input id="tNum" autocomplete="off" placeholder="4/102"></label>' +
+      '<button class="btn" id="tGo">Find it</button><div id="tOut"></div>',
       function (root) {
         var go = function () {
-          var name = $('tName').value.trim();
-          if (!name) { $('tName').focus(); return; }
-          var num = CardCore.parseNumber($('tNum').value);
-          if (!num.number && /^\s*[0-9]+\s*$/.test($('tNum').value)) num.number = String(parseInt($('tNum').value, 10));
-          $('tOut').innerHTML = '<p class="fine">Searching...</p>';
-          var parsed = { names: [name], number: num.number, total: num.total };
-          CardCore.identify(parsed).then(function (res) {
-            if (res && res.card) { renderCard(res.card, res.others || []); FH.closeSheet(); status('Got it.'); return; }
-            var list = res && res.choices ? res.choices : null;
-            if (!list && num.number) {
-              return CardCore.searchByName(name).then(function (l) { show2(l.slice(0, 12)); });
-            }
-            show2(list);
-          }).catch(function () { $('tOut').innerHTML = '<p class="fine">Could not reach the card database. Check the Wi-Fi.</p>'; });
+          var name = $('tName').value.trim(), num = $('tNum').value.trim();
+          if (!name && !num) { $('tName').focus(); return; }
+          FH.cardIndex.then(function () {
+            var list = CardCore.typedSearch(name, num);
+            if (list.length === 1) { FH.closeSheet(); render(list[0], null, 'sure'); status('Got it', 'locked'); return; }
+            if (!list.length) { $('tOut').innerHTML = '<p class="fine">Nothing found. Check the spelling.</p>'; return; }
+            $('tOut').innerHTML = '<div class="choices">' + tiles(list.slice(0, 24)) + '</div>';
+            bindAlts(root);
+          });
         };
-        function show2(list) {
-          if (!list || !list.length) { $('tOut').innerHTML = '<p class="fine">Nothing found. Check the spelling.</p>'; return; }
-          $('tOut').innerHTML = choiceTiles(list);
-          bindChoices(root);
-        }
         $('tGo').onclick = go;
         $('tNum').onkeydown = $('tName').onkeydown = function (e) { if (e.key === 'Enter') go(); };
         setTimeout(function () { $('tName').focus(); }, 50);
@@ -272,26 +545,50 @@
     if (!S.active) return;
     S.timer = setTimeout(function () {
       if (S.active && !document.hidden && $('sheet').hidden) scanOnce(false).then(loop); else loop();
-    }, AUTO_MS);
+    }, S.shownId && S.lockThumb ? 300 : 60);
   }
 
   FH.registerTool({
     id: 'scan',
-    label: 'SCAN CARD',
-    icon: '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="6.5" width="8" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+    label: 'Scan',
+    icon: '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="8.5" y="7" width="7" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
     init: function () {
-      $('scanNow').onclick = function () { scanOnce(true); };
+      var q = new URLSearchParams(location.search);
+      if (q.get('fake')) S.fake = q.get('fake');
+      if (q.get('diag')) FH.settings.scanDiag = true;
+      if (q.get('suite')) { var sc = document.createElement('script'); sc.src = 'test/suite.js'; document.body.appendChild(sc); }
+      $('scanNow').onclick = function () { S.lockThumb = null; scanOnce(true); };
       $('typeIt').onclick = typeIt;
       $('camMsg').onclick = function () { startCamera(); };
+      $('torch').onclick = toggleTorch;
+      status('Hold a card or slab inside the frame');
+      workers().catch(function () {});      // warm the readers up at launch, not on first scan
     },
     onShow: function () {
       S.active = true;
-      startCamera().then(function (ok) { if (ok) { getWorker().then(function () { status('Hold a card inside the box.'); }).catch(function (e) { status(e.message); }); } });
+      startCamera().then(function (ok) {
+        if (!ok) return;
+        if (!S.workers) status('Warming up the reader', 'reading');
+        workers().then(function () { if (!S.shownId) status('Hold a card or slab inside the frame'); })
+          .catch(function (e) { status(e.message); });
+      });
       loop();
     },
-    onHide: function () { S.active = false; clearTimeout(S.timer); }
+    onHide: function () { S.active = false; clearTimeout(S.timer); },
+    settingsHtml: function () {
+      return '<h3>Scanner</h3><label class="toggle"><input type="checkbox" id="setDiag"' + (FH.settings.scanDiag ? ' checked' : '') +
+        '> Show what the reader sees (for fixing problems)</label>';
+    },
+    settingsMount: function () {
+      $('setDiag').onchange = function () { FH.settings.scanDiag = this.checked; FH.saveSettings(); diag(); };
+    }
   });
 
   // exposed for tests
-  FH.scanner = { scanOnce: scanOnce, renderCard: renderCard, state: S };
+  FH.scanner = { scanOnce: scanOnce, render: render, state: S,
+    setFake: function (url, slab) {
+      if (S.fakeState) { S.fakeState.ok = false; S.fakeState.slab = slab || null; S.fakeState.img.src = url; }
+      S.shownId = null; S.lockThumb = null; S.movedOn = false; S.agree = 0; S.prevThumb = null; newObject();
+      S.ignoreUntil = Date.now() + 400;
+    } };
 })();

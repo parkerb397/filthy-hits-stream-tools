@@ -5,7 +5,7 @@
  */
 (function () {
   'use strict';
-  var VERSION = '1.0.0';
+  var VERSION = '2.0.0';   // keep in sync with version.json and sw.js
   var tools = [];
   var current = null;
   var settingsKey = 'fh.settings.v1';
@@ -17,6 +17,12 @@
     settings: load(settingsKey) || { sound: true, feedUrl: '', feedEvery: 15 },
 
     registerTool: function (t) { tools.push(t); },
+
+    // Offline index of every English Pokemon card (cached on the phone after the first load).
+    cardIndex: fetch('data/cards.json').then(function (r) {
+      if (!r.ok) throw new Error('index ' + r.status);
+      return r.json();
+    }).then(function (json) { return window.CardCore.loadIndex(json); }),
 
     saveSettings: function () { localStorage.setItem(settingsKey, JSON.stringify(FH.settings)); },
 
@@ -70,6 +76,7 @@
       var saved = localStorage.getItem('fh.tab');
       FH.show(tools.some(function (t) { return t.id === saved; }) ? saved : tools[0].id);
       keepAwake();
+      watchForUpdates();
       if ('serviceWorker' in navigator && location.protocol === 'https:') {
         navigator.serviceWorker.register('sw.js').catch(function () {});
       }
@@ -77,6 +84,25 @@
   };
 
   function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+
+  // Updates land by themselves: whenever the app comes back to the screen (and every 10 minutes
+  // while it sits idle) it checks version.json. If there's a newer version it reloads quietly,
+  // but never during a wheel spin or with a pop-up open.
+  function watchForUpdates() {
+    if (location.protocol !== 'https:' && !/[?&]updcheck/.test(location.search)) return;
+    var check = function () {
+      fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (v) {
+          if (!v || !v.version || v.version === VERSION) return;
+          var busy = (FH.wheel && FH.wheel.spinning && FH.wheel.spinning()) || !$('sheet').hidden || !$('winner').hidden;
+          if (busy) { setTimeout(check, 15000); return; }
+          location.reload();
+        }).catch(function () {});
+    };
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') check(); });
+    setInterval(function () { if (document.visibilityState === 'visible') check(); }, 10 * 60 * 1000);
+    setTimeout(check, 4000);
+  }
 
   // Keep the screen on during streams (iOS 16.4+; older phones: set Auto-Lock to Never).
   function keepAwake() {
@@ -89,8 +115,8 @@
 
   function openSettings() {
     var parts = tools.map(function (t) { return t.settingsHtml ? t.settingsHtml() : ''; }).join('');
-    FH.openSheet('SETTINGS',
-      '<label class="toggle"><input type="checkbox" id="setSound"' + (FH.settings.sound ? ' checked' : '') + '> Wheel sound</label>' +
+    FH.openSheet('Settings',
+      '<h3>Wheel</h3><label class="toggle"><input type="checkbox" id="setSound"' + (FH.settings.sound ? ' checked' : '') + '> Wheel sound</label>' +
       parts +
       '<p class="fine">Filthy Hits Stream Tools v' + VERSION + '</p>',
       function () {

@@ -7,10 +7,15 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FH Tools">
-<meta name="theme-color" content="#0a0a0c">
+<meta name="theme-color" content="#071317">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://api.tcgdex.net" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Roboto+Condensed:ital,wght@0,500;1,400;1,600&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 <title>Filthy Hits Stream Tools</title>
 </head>
@@ -18,9 +23,9 @@
 
 <header class="top">
   <img src="icons/icon-192.png" alt="" class="logo">
-  <div class="brand">FILTHY HITS <em>STREAM TOOLS</em></div>
+  <div class="brand"><b>Filthy Hits</b><em>Stream Tools</em></div>
   <button class="gear" id="gear" aria-label="Settings">
-    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5A3.5 3.5 0 1 1 13 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.5-2-3.4-2.3 1a7.4 7.4 0 0 0-2.6-1.5L14 2.6h-4l-.5 2.5A7.4 7.4 0 0 0 6.9 6.6l-2.3-1-2 3.4 2 1.5a7.6 7.6 0 0 0 0 3l-2 1.5 2 3.4 2.3-1a7.4 7.4 0 0 0 2.6 1.5l.5 2.5h4l.5-2.5a7.4 7.4 0 0 0 2.6-1.5l2.3 1 2-3.4z"/></svg>
   </button>
 </header>
 
@@ -29,18 +34,23 @@
   <section class="tool" id="tool-scan">
     <div class="cam" id="camBox">
       <video id="cam" playsinline muted autoplay></video>
-      <div class="guide" id="guide"><span>HOLD CARD HERE</span></div>
-      <button class="cam-msg" id="camMsg" hidden>TAP TO TURN ON CAMERA</button>
-      <div class="scanning" id="scanning" hidden></div>
+      <button class="torch" id="torch" hidden aria-label="Light">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M8 3h8l-1.5 5v12a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V8z"/><path d="M12 12v3" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+      <div class="guide" id="guide"><i></i><i></i><i></i><i></i></div>
+      <div class="chip" id="scanChip"><span class="dot"></span><span id="scanStatus">Starting camera</span></div>
+      <button class="cam-msg" id="camMsg" hidden>Tap to turn on the camera</button>
     </div>
     <div class="side">
-      <div class="row">
-        <button class="big" id="scanNow">SCAN</button>
-        <button class="big ghost" id="typeIt">TYPE IT</button>
-      </div>
-      <div class="status" id="scanStatus">Hold a card inside the box.</div>
       <div class="cardinfo" id="cardInfo">
-        <div class="empty">The card's price and details show up here.</div>
+        <div class="empty">
+          <p class="lead">Hold a card or a slab inside the frame.</p>
+          <p>It reads it by itself, raw or graded. Price and details appear here.</p>
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn" id="scanNow">Scan now</button>
+        <button class="btn line" id="typeIt">Type it</button>
       </div>
     </div>
   </section>
@@ -52,11 +62,11 @@
       <canvas id="wheel" width="900" height="900"></canvas>
     </div>
     <div class="side">
-      <button class="big spin" id="spin">SPIN</button>
       <div class="count" id="wheelCount">0 on the wheel</div>
+      <button class="btn spin" id="spin">Spin</button>
       <div class="row">
-        <button class="big ghost" id="addBuyer">+ ADD BUYER</button>
-        <button class="big ghost" id="showList">WHO'S ON</button>
+        <button class="btn line" id="addBuyer">Add buyer</button>
+        <button class="btn line" id="showList">Who's on</button>
       </div>
       <div class="status" id="feedStatus"></div>
     </div>
@@ -68,17 +78,17 @@
 <!-- Winner pop-up -->
 <div class="overlay" id="winner" hidden>
   <div class="winner-card">
-    <div class="eyebrow">WE HAVE A WINNER</div>
+    <div class="eyebrow">Winner</div>
     <h1 id="winnerName"></h1>
     <p>Taken off the wheel.</p>
-    <button class="big" id="winnerOk">DONE</button>
+    <button class="btn" id="winnerOk">Done</button>
   </div>
 </div>
 
 <!-- Pop-up sheet used by every tool -->
 <div class="overlay sheet" id="sheet" hidden>
   <div class="sheet-box">
-    <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="close" id="sheetClose">CLOSE</button></div>
+    <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="close" id="sheetClose">Close</button></div>
     <div id="sheetBody"></div>
   </div>
 </div>

@@ -1,7 +1,9 @@
-/* Offline shell: the app opens even on bad Wi-Fi. Card prices always come live from the network. */
-var CACHE = 'fh-tools-1.0.0';
+/* Offline shell: the app opens even on bad Wi-Fi. Card prices always come live from the network.
+ * Network first for the app's own files, so every update shows up on the next launch by itself. */
+var CACHE = 'fh-tools-2.0.0';
 var SHELL = ['./', './index.html', './styles.css', './app.js', './lib/card-core.js', './lib/giveaway-core.js',
-  './tools/scanner.js', './tools/wheel.js', './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png'];
+  './tools/scanner.js', './tools/wheel.js', './data/cards.json', './manifest.webmanifest',
+  './icons/icon-180.png', './icons/icon-192.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
@@ -12,12 +14,12 @@ self.addEventListener('activate', function (e) {
   }).then(function () { return self.clients.claim(); }));
 });
 self.addEventListener('fetch', function (e) {
+  if (e.request.method !== 'GET') return;
   var url = new URL(e.request.url);
-  if (url.origin !== location.origin) return; // API + reader files: straight to the network
-  // Network first so updates land immediately; fall back to cache when offline.
-  e.respondWith(fetch(e.request).then(function (r) {
-    var copy = r.clone();
-    caches.open(CACHE).then(function (c) { c.put(e.request, copy); });
+  if (url.origin !== location.origin) return; // API, fonts and reader files: straight to the network
+  if (url.pathname.slice(-12) === 'version.json') return; // always live
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(function (r) {
+    if (r.ok) { var copy = r.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, copy); }); }
     return r;
-  }).catch(function () { return caches.match(e.request); }));
+  }).catch(function () { return caches.match(e.request, { ignoreSearch: true }); }));
 });
