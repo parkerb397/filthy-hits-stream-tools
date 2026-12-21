@@ -130,24 +130,47 @@
   // ---------- camera ----------
   // iPhone Pro models hand web apps a VIRTUAL camera ("Back Triple Camera") that keeps swapping
   // between the main, ultra-wide (macro) and zoom lenses as a card gets close. That swap is the
-  // jolt, and it blurs frames. So we open ONE real lens, the main "Back Camera", by its id,
-  // remember it, and zoom in a little so a card fills the frame from a distance the lens can focus.
-  var CAM_KEY = 'fh.camId', ZOOM = 1.6;
+  // jolt, and it blurs frames. So we always open ONE real lens by its id, and let the streamer
+  // pick which one with the .5x / 1x / 2x buttons (remembered):
+  //   .5x = ultra-wide lens: focuses very close, so a card can be held near the phone
+  //   1x  = main lens
+  //   2x  = main lens zoomed in, for holding a card further back
+  var CAM_KEY = 'fh.camId', LENS_KEY = 'fh.lens', ZOOMS = { '0.5': 1, '1': 1, '2': 2 };
+  S.devs = { main: null, ultra: null };
+  try { S.lens = localStorage.getItem(LENS_KEY) || '0.5'; } catch (e) { S.lens = '0.5'; }
   function isMainBack(label) {
     label = String(label || '');
     return /back|rear|environment/i.test(label) && !/ultra|tele|dual|triple|front|macro/i.test(label);
+  }
+  function isUltraBack(label) {
+    label = String(label || '');
+    return /ultra/i.test(label) && !/front/i.test(label);
   }
   function openCam(id) {
     var v = { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } };
     if (id) v.deviceId = { exact: id }; else v.facingMode = { ideal: 'environment' };
     return navigator.mediaDevices.getUserMedia({ audio: false, video: v });
   }
-  function mainBackId() {
-    if (!navigator.mediaDevices.enumerateDevices) return Promise.resolve(null);
+  // Which real lenses does this phone have? (Labels are only readable after camera permission.)
+  function findLenses() {
+    if (!navigator.mediaDevices.enumerateDevices) return Promise.resolve(S.devs);
     return navigator.mediaDevices.enumerateDevices().then(function (ds) {
-      var m = ds.filter(function (d) { return d.kind === 'videoinput' && isMainBack(d.label); });
-      return m.length ? m[0].deviceId : null;
-    }).catch(function () { return null; });
+      ds.forEach(function (d) {
+        if (d.kind !== 'videoinput' || !d.deviceId) return;
+        if (!S.devs.main && isMainBack(d.label)) S.devs.main = d.deviceId;
+        if (!S.devs.ultra && isUltraBack(d.label)) S.devs.ultra = d.deviceId;
+      });
+      return S.devs;
+    }).catch(function () { return S.devs; });
+  }
+  function lensKey() { return S.lens === '0.5' ? CAM_KEY + '.ultra' : CAM_KEY; }
+  function wantedId() {
+    if (S.lens === '0.5' && !S.devs.ultra) S.lens = '1';      // no wide lens on this phone
+    return S.lens === '0.5' ? S.devs.ultra : S.devs.main;
+  }
+  function isWanted(tr) {
+    if (!tr) return false;
+    return S.lens === '0.5' ? isUltraBack(tr.label) : isMainBack(tr.label);
   }
   function startCamera() {
     var msg = $('camMsg');
@@ -160,13 +183,14 @@
       return Promise.resolve(false);
     }
     var saved = null;
-    try { saved = localStorage.getItem(CAM_KEY); } catch (e) { /* private mode */ }
+    try { saved = localStorage.getItem(lensKey()); } catch (e) { /* private mode */ }
     S.camP = (saved ? openCam(saved).catch(function () { return openCam(null); }) : openCam(null)).then(function (stream) {
-      var tr = stream.getVideoTracks()[0];
-      if (tr && isMainBack(tr.label)) return stream;
-      // Got the virtual multi-lens camera (labels are only readable after permission): swap to the main lens.
-      return mainBackId().then(function (id) {
-        if (!id) return stream;
+      return findLenses().then(function () {
+        var tr = stream.getVideoTracks()[0];
+        if (isWanted(tr)) return stream;
+        // Got the virtual multi-lens camera (or the other lens): swap to the one that was picked.
+        var id = wantedId();
+        if (!id || (tr && tr.getSettings && tr.getSettings().deviceId === id)) return stream;
         stream.getTracks().forEach(function (t) { t.stop(); });
         return openCam(id).catch(function () { return openCam(null); });
       });
@@ -174,11 +198,12 @@
       var tr = stream.getVideoTracks()[0];
       try {
         var st = tr && tr.getSettings ? tr.getSettings() : {};
-        if (st.deviceId && isMainBack(tr.label)) localStorage.setItem(CAM_KEY, st.deviceId);
+        if (st.deviceId && isWanted(tr)) localStorage.setItem(lensKey(), st.deviceId);
       } catch (e) { /* fine */ }
       useStream(stream);
       msg.hidden = true;
       S.camP = null;
+      paintLenses();
       return true;
     }).catch(function () {
       S.camP = null;
@@ -188,14 +213,52 @@
     });
     return S.camP;
   }
+  // The .5x / 1x / 2x buttons on the camera. Only shows lenses this phone really has.
+  function paintLenses() {
+    var box = $('lenses');
+    if (!box) return;
+    var have = { '0.5': !!S.devs.ultra || !!S.fake, '1': true, '2': true };
+    Array.prototype.forEach.call(box.querySelectorAll('button'), function (b) {
+      var l = b.getAttribute('data-lens');
+      b.hidden = !have[l];
+      b.classList.toggle('on', l === S.lens);
+    });
+    box.hidden = false;
+  }
+  function setLens(l) {
+    if (l === S.lens || S.camP) return;
+    var sameLens = (l === '0.5') === (S.lens === '0.5');   // 1x <-> 2x is the same lens, just zoom
+    S.lens = l;
+    try { localStorage.setItem(LENS_KEY, l); } catch (e) { /* fine */ }
+    S.lockThumb = null; S.prevThumb = null; newObject();
+    S.ignoreUntil = Date.now() + 500;                      // let the picture settle before reading
+    paintLenses();
+    if (sameLens && S.stream && !S.fake) { applyZoom(); return; }
+    if (S.fake) { applyZoom(); return; }
+    if (S.stream) S.stream.getTracks().forEach(function (t) { t.stop(); });
+    S.stream = null; S.track = null;
+    startCamera();
+  }
   function setCssZoom(k) {
     S.cssZoom = k;
     $('cam').style.transform = k > 1 ? 'scale(' + k + ')' : '';
   }
+  // Zoom: the lens's own zoom when the phone offers it (sharper), otherwise enlarge the picture on screen.
+  function applyZoom() {
+    var z = ZOOMS[S.lens] || 1;
+    if (S.fake) { setCssZoom(z); return; }
+    var caps = S.track && S.track.getCapabilities ? S.track.getCapabilities() : {};
+    if (caps.zoom && caps.zoom.max >= 1.3) {
+      setCssZoom(1);
+      var zz = Math.max(caps.zoom.min || 1, Math.min(z, caps.zoom.max));
+      S.track.applyConstraints({ advanced: [{ zoom: zz }] }).catch(function () { setCssZoom(z); });
+    } else setCssZoom(z);
+  }
   function useStream(stream) {
     S.stream = stream;
     S.track = stream.getVideoTracks()[0] || null;
-    if (S.track) S.track.addEventListener('ended', function () { S.stream = null; S.track = null; });   // iOS stops it in the background
+    var mine = S.track;
+    if (S.track) S.track.addEventListener('ended', function () { if (S.track === mine) { S.stream = null; S.track = null; } });   // iOS stops it in the background
     var v = $('cam');
     v.srcObject = stream;
     var p = v.play();
@@ -204,12 +267,7 @@
     try {
       if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) S.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {});
     } catch (e) { /* fine */ }
-    // Zoom: the lens's own zoom when the phone offers it (sharper), otherwise enlarge the picture on screen.
-    if (S.fake) setCssZoom(1);
-    else if (caps.zoom && caps.zoom.max >= 1.3) {
-      setCssZoom(1);
-      S.track.applyConstraints({ advanced: [{ zoom: Math.min(ZOOM, caps.zoom.max) }] }).catch(function () { setCssZoom(ZOOM); });
-    } else setCssZoom(ZOOM);
+    applyZoom();
     $('torch').hidden = !(caps && caps.torch);
   }
   function toggleTorch() {
@@ -265,6 +323,7 @@
     paint();
     useStream(c.captureStream(15));
     $('camMsg').hidden = true;
+    paintLenses();
     return true;
   }
 
@@ -741,6 +800,9 @@
       $('typeIt').onclick = typeIt;
       $('camMsg').onclick = function () { startCamera(); };
       $('torch').onclick = toggleTorch;
+      Array.prototype.forEach.call($('lenses').querySelectorAll('button'), function (b) {
+        b.onclick = function () { setLens(b.getAttribute('data-lens')); };
+      });
       status('Hold a card or slab inside the frame');
       workers().catch(function () {});      // warm the readers up at launch, not on first scan
     },
