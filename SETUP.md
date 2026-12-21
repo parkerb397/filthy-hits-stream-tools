@@ -1,9 +1,16 @@
 # Filthy Hits Stream Tools - setup
 
 ## What it is
-A home-screen app (PWA) for the spare iPhone. Two big tabs:
+A home-screen app (PWA) for the spare iPhone, plus a giveaway wheel for OBS on the same site.
+
+Phone app:
 - **SCAN CARD** - camera stays on; reads the card's name and number on the phone (free, no account); shows TCGplayer market price per variant, price range, Europe trend, HP/type/artist, plus EBAY SOLD / GRADED PRICES / PSA POP buttons. TYPE IT is the fallback.
-- **GIVEAWAY** - add buyers (one or a pasted list), SPIN, winner pops up and is removed. No duplicates ever; anyone entered once can never be entered again (Settings > Forget all past buyers resets this).
+
+OBS giveaway wheel (wheel/ folder; setup steps at wheel/setup.html):
+- `wheel/index.html` = on-stream wheel, OBS Browser Source 1080x1080, transparent. Add `?count=0` to hide the count pill.
+- `wheel/panel.html` = control panel, OBS Custom Browser Dock. Add buyers, spin, undo, remove, buyer feed link, settings.
+- Both share browser storage inside OBS and talk over BroadcastChannel (works because both load from the same https site). Rules in lib/giveaway-core.js. No duplicates ever; anyone entered once can never be entered again (Settings > Forget all past buyers resets this).
+- Tests: `node test/core.test.js` (rules + feed parsing) and `test/wheel-sync.html` in a browser (panel drives, on-stream page checked).
 
 ## Why it needs a link (and why that's zero maintenance)
 iPhones only allow the camera inside an app opened from an **https** link. The walk-away route is **GitHub Pages**: free and static, with no server, bills or updates. Once it's up, the phone keeps working by itself.
