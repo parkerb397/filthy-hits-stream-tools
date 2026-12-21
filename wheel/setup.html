@@ -48,17 +48,18 @@
 
   <h2>3. Running a giveaway</h2>
   <ol>
-    <li>Buyers get added automatically (see step 4), or type a name in the panel and press <b>Add</b>. Paste several at once with commas.</li>
+    <li><b>Before every stream, tap "Start new stream"</b> at the top of the panel (tap twice to confirm). It empties the wheel and this stream's winners. Nothing carries over.</li>
+    <li>Only <b>eBay Live buyers</b> who buy during this stream go on the wheel. They get added automatically (see step 4), or type a name in the panel and press <b>Add</b>. Paste several at once with commas.</li>
     <li>Press <b>Spin</b>. The wheel spins on stream, the winner pops up, and they're taken off the wheel.</li>
-    <li>Anyone who was ever entered can never be added again. No duplicates, ever.</li>
+    <li>No duplicates on the wheel. A winner can't win twice in the same stream, even if they buy again (the panel says "already won this stream"). Next stream they can win again if they buy.</li>
     <li>Spun by mistake? Press <b>Undo</b>. Typo? <b>Remove</b> next to the name.</li>
     <li>Viewers never see the buttons, only the wheel, the winner, and a "name is on the wheel" banner.</li>
   </ol>
 
-  <h2>4. Automatic buyers from eBay and TikTok</h2>
+  <h2>4. Automatic eBay Live buyers</h2>
   <div class="box">
-    <p>In the panel, open <b>Settings</b> and paste a <b>Buyer feed link</b>. The panel checks it every 15 seconds and adds any new names, skipping anyone entered before.</p>
-    <p class="muted">The link can be a JSON list, or a Google Sheet published as CSV (File &gt; Share &gt; Publish to web &gt; CSV) with a column named <b>Buyer</b>. Getting eBay and TikTok orders into that sheet needs the shop's order access, which we set up with Michael.</p>
+    <p>In the panel, open <b>Settings</b> and paste an <b>eBay buyer feed link</b>. The panel checks it every 15 seconds and adds new buyers from this stream only.</p>
+    <p class="muted">The link can be a JSON list, or a Google Sheet published as CSV (File &gt; Share &gt; Publish to web &gt; CSV) with a column named <b>Buyer</b>. Add a <b>Time</b> column and only buys after "Start new stream" count; add a <b>Platform</b> column and anything not eBay is ignored. Getting eBay orders into that sheet needs the shop's eBay seller access, which we set up with Michael.</p>
   </div>
 
   <h2>Shortcut: import the ready-made scene</h2>

@@ -72,3 +72,7 @@ details .btn+.btn{margin-top:8px}
   .winner h2{font-size:3rem}
   .people{max-height:34vh}
 }
+/* Per-stream bar: big, obvious "Start new stream" (Dec 21 2026). */
+.stream-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line2);border-radius:12px;padding:10px 12px;background:var(--surface)}
+.stream-bar .btn.newstream{background:var(--teal);border-color:var(--teal);color:#fff;min-height:52px;font-size:1.05rem}
+.stream-bar .btn.newstream.sure{background:var(--red);border-color:var(--red)}

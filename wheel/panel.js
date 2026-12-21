@@ -5,6 +5,7 @@
   'use strict';
   var W = window.FHWheel, $ = function (id) { return document.getElementById(id); }, esc = W.esc;
   var mini = $('mini'), playing = false, lastPong = 0, feedTimer = null, noteTimer = null, lastWinnerKey = null;
+  var toldWon = {}; // "already won" names the feed has already told us about (so the note shows once)
 
   function note(text, warn) {
     $('note').textContent = text;
@@ -34,14 +35,18 @@
     }).join('') : '<li class="empty">Nobody yet. Buyers show up here.</li>';
     $('winners').innerHTML = won.length ? won.map(function (w) {
       return '<li><span>' + esc(w.name) + '</span><button data-back="' + esc(w.key) + '">Put back</button></li>';
-    }).join('') : '<li class="empty">No winners yet.</li>';
-    $('history').textContent = G.historyCount() + ' people have ever been entered. They can\'t be entered again.';
+    }).join('') : '<li class="empty">No winners yet this stream.</li>';
+    $('history').textContent = G.s.winners.length ? 'Winners can\'t be added again until next stream.' : '';
+    var st = new Date(G.s.stream.startedAt);
+    $('streamInfo').textContent = 'Started ' + st.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ', ' +
+      st.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' · ' + G.s.winners.length + ' won';
   }
 
   function added(res, where) {
     var parts = [];
     if (res.added.length) parts.push('Added ' + (res.added.length === 1 ? res.added[0] : res.added.length + ' buyers'));
-    if (res.skipped.length) parts.push('Skipped ' + res.skipped.length + ' already entered before' + (res.skipped.length <= 3 ? ' (' + res.skipped.join(', ') + ')' : ''));
+    if (res.won && res.won.length) parts.push((res.won.length <= 3 ? res.won.join(', ') : res.won.length + ' people') + ' already won this stream, so not added. They can win again next stream');
+    if (res.skipped.length) parts.push('Skipped ' + res.skipped.length + ' already on the wheel' + (res.skipped.length <= 3 ? ' (' + res.skipped.join(', ') + ')' : ''));
     if (parts.length) note((where ? where + ': ' : '') + parts.join('. ') + '.', !res.added.length);
     if (res.added.length) { W.send('added', res.added); W.send('state'); }
     render();
@@ -52,6 +57,16 @@
     if (res.added.length) W.save(G);
     return res;
   }
+
+  $('newStream').onclick = function () {
+    sure(this, 'Tap again: wipe wheel + winners', function () {
+      var G = W.giveaway(); G.startNewStream(); W.save(G);
+      var m = W.meta(); m.winnerHidden = true; m.spin = null; W.saveMeta(m);
+      W.send('hidewinner'); W.send('state');
+      $('winner').hidden = true; lastWinnerKey = null;
+      render(); note('New stream started. Wheel and winners are empty. Everyone can win again.');
+    });
+  };
 
   function showWinner(s) {
     lastWinnerKey = s.winnerKey;
@@ -131,13 +146,8 @@
       var G = W.giveaway(); G.clearWheel(); W.save(G); W.send('state'); render(); note('Wheel cleared.');
     });
   };
-  $('reset').onclick = function () {
-    sure(this, 'Tap again: everyone can re-enter', function () {
-      var G = W.giveaway(); G.resetHistory(); W.save(G); W.send('state'); render(); note('All past buyers forgotten.');
-    });
-  };
 
-  // ---- live buyer feed: any https link that returns a JSON list of buyer names ----
+  // ---- live buyer feed: eBay buyers only, and only the ones from THIS stream ----
   function startFeed() {
     clearInterval(feedTimer);
     var m = W.meta(), url = (m.feedUrl || '').trim();
@@ -145,8 +155,11 @@
     var pull = function () {
       fetch(url, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
         .then(function (text) {
-          var res = addNames(GiveawayCore.namesFromText(text), 'feed');
-          if (res.added.length) added({ added: res.added, skipped: [] }, 'New buyers');
+          var G = W.giveaway(), base = G.s.stream.feedBase;
+          var res = G.addMany(G.feedNames(GiveawayCore.rowsFromText(text)), 'feed');
+          if (res.added.length || G.s.stream.feedBase !== base) W.save(G);
+          var newWon = res.won.filter(function (n) { var k = G.s.stream.id + '|' + GiveawayCore.keyOf(n); if (toldWon[k]) return false; toldWon[k] = 1; return true; });
+          if (res.added.length || newWon.length) added({ added: res.added, skipped: [], won: newWon }, 'New eBay buyers');
           $('feedStatus').textContent = 'Auto-add is ON. Checked ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + '.';
         })
         .catch(function () { $('feedStatus').textContent = 'Auto-add could not reach the buyer feed. Retrying...'; });

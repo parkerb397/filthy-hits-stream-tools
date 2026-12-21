@@ -4,7 +4,8 @@
  *   wheel/panel.html  = the CONTROL PANEL (an OBS Custom Browser Dock, never seen by viewers)
  * Both pages load from the same https site inside OBS, so they share storage and talk over
  * BroadcastChannel (with storage events as a backup path). The rules live in lib/giveaway-core.js:
- * no duplicates, anyone ever entered can never re-enter, the winner is shown and removed.
+ * per-stream list of eBay Live buyers, no duplicates, the winner is shown and removed and can't
+ * win again until the next stream.
  */
 (function () {
   'use strict';
@@ -186,14 +187,16 @@
         g.fillStyle = col[0]; g.fill();
         g.lineWidth = Math.max(1, R * 0.004); g.strokeStyle = '#071317'; g.stroke();
         g.save();
-        var mid = a0 + seg / 2, flip = Math.cos(mid) < 0; // left half: flip so names never read upside down
-        g.rotate(flip ? mid + Math.PI : mid);
+        // Names ride with their slice and NEVER flip mid-spin (the old left-half flip made them
+        // snap 180 degrees as each slice crossed the half-turn). Text runs centre -> rim.
+        var mid = a0 + seg / 2;
+        g.rotate(mid);
         g.fillStyle = col[1];
         g.font = fs + 'px Anton, Impact, "Arial Narrow Bold", sans-serif';
-        g.textAlign = flip ? 'left' : 'right'; g.textBaseline = 'middle';
+        g.textAlign = 'right'; g.textBaseline = 'middle';
         var name = String(names[i]), maxW = R * 0.62;
         while (name.length > 3 && g.measureText(name.toUpperCase()).width > maxW) name = name.slice(0, -2) + '…';
-        g.fillText(name.toUpperCase(), flip ? -(R - R * 0.075) : R - R * 0.075, 0);
+        g.fillText(name.toUpperCase(), R - R * 0.075, 0);
         g.restore();
       }
     }

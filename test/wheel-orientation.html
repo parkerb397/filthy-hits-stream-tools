@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>wheel orientation check</title>
+<style>body{margin:0;background:#222;color:#fff;font:13px monospace}canvas{width:240px;height:240px;margin:6px}div{display:inline-block;text-align:center}</style></head>
+<body>
+<!-- Same 6 names drawn at 6 points of a spin. Each name must keep the same orientation relative to its
+     slice in every frame (no 180-degree flip as a slice crosses the left half). -->
+<div id="row"></div>
+<script src="../lib/giveaway-core.js"></script>
+<script src="../wheel/wheel.js"></script>
+<script>
+var names = ['ASHK', 'MISTY', 'BROCK', 'POKEFAN22', 'GARY', 'NURSEJOY'];
+[0, 0.5, 1.0, 1.6, 2.2, 3.0].forEach(function (rot) {
+  var d = document.createElement('div'), c = document.createElement('canvas');
+  c.width = c.height = 600; d.appendChild(c); d.appendChild(document.createElement('br'));
+  d.appendChild(document.createTextNode('rot ' + rot));
+  document.getElementById('row').appendChild(d);
+  FHWheel.draw(c, names, rot);
+});
+</script>
+</body></html>

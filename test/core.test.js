@@ -14,22 +14,56 @@ const t = async (name, fn) => { await fn(); pass++; console.log('PASS', name); }
     assert.strictEqual(g.add('@PokeFan22 ').ok, false);
     assert.strictEqual(g.s.entries.length, 1);
   });
-  await t('winner removed and can never re-enter', () => {
+  await t('winner removed and blocked for the rest of THIS stream', () => {
     const g = new Giveaway(); g.addMany('a\nb\nc');
     const w = g.removeWinner(1);
     assert.strictEqual(w.name, 'b'); assert.strictEqual(g.s.entries.length, 2);
     const r = g.add('B'); assert.strictEqual(r.ok, false); assert.strictEqual(r.reason, 'already-won');
+    const m = g.addMany('b, d'); assert.deepStrictEqual(m.won, ['b']); assert.deepStrictEqual(m.added, ['d']);
   });
-  await t('feed text: JSON, sheet CSV with header, plain list', () => {
+  await t('winner is eligible again next stream', () => {
+    const g = new Giveaway(); g.add('ash'); g.removeWinner(0);
+    assert.strictEqual(g.add('ash').ok, false);
+    g.startNewStream();
+    assert.ok(g.add('Ash').ok);
+  });
+  await t('start new stream clears wheel and winners', () => {
+    const g = new Giveaway(); g.addMany('a,b,c'); g.removeWinner(0); const old = g.s.stream.id;
+    g.startNewStream();
+    assert.strictEqual(g.s.entries.length, 0); assert.strictEqual(g.s.winners.length, 0);
+    assert.ok(g.add('b').ok && g.add('c').ok && g.add('a').ok);
+    assert.ok(g.s.stream.startedAt > 0); assert.ok(g.s.stream.id);
+    void old;
+  });
+  await t('old lifetime-ledger state is dropped (nobody stays locked out)', () => {
+    const g = new Giveaway({ entries: [], ledger: { mike: { status: 'won' } }, winners: [{ key: 'mike', name: 'mike' }] });
+    assert.ok(g.add('mike').ok);
+  });
+  await t('feed text: JSON, sheet CSV with header, plain list; eBay only', () => {
     const { namesFromText } = require('../lib/giveaway-core.js');
-    assert.deepStrictEqual(namesFromText('{"buyers":[{"username":"a1"},"b2"]}'), ['a1', 'b2']);
-    assert.deepStrictEqual(namesFromText('Order,Buyer,Platform\n1001,pokefan22,eBay\n1002,"@MistyFan",TikTok\n'), ['pokefan22', '@MistyFan']);
+    assert.deepStrictEqual(namesFromText('{"buyers":[{"username":"a1"},"b2",{"username":"t1","platform":"TikTok"}]}'), ['a1', 'b2']);
+    assert.deepStrictEqual(namesFromText('Order,Buyer,Platform\n1001,pokefan22,eBay\n1002,"@MistyFan",TikTok\n1003,brock,ebay live\n'), ['pokefan22', 'brock']);
     assert.deepStrictEqual(namesFromText('ash\nmisty\n\n'), ['ash', 'misty']);
     assert.deepStrictEqual(namesFromText(''), []);
   });
-  await t('previous buyer cannot re-enter after wheel cleared', () => {
-    const g = new Giveaway(); g.add('mike'); g.clearWheel();
-    assert.strictEqual(g.add('Mike').ok, false);
+  await t('feed: buyers already in the sheet before the stream are ignored (row baseline)', () => {
+    const { rowsFromText } = require('../lib/giveaway-core.js');
+    const g = new Giveaway();
+    assert.deepStrictEqual(g.feedNames(rowsFromText('Buyer\nold1\nold2')), []);
+    assert.deepStrictEqual(g.feedNames(rowsFromText('Buyer\nold1\nold2\nnew1')), ['new1']);
+    g.startNewStream();
+    assert.deepStrictEqual(g.feedNames(rowsFromText('Buyer\nold1\nold2\nnew1')), []);
+    assert.deepStrictEqual(g.feedNames(rowsFromText('Buyer\nold1\nold2\nnew1\nold1')), ['old1']);
+  });
+  await t('feed: time column keeps only buyers from this stream', () => {
+    const { rowsFromText } = require('../lib/giveaway-core.js');
+    const g = new Giveaway(); g.s.stream.startedAt = Date.parse('2026-12-21T20:00:00Z');
+    const csv = 'Buyer,Platform,Time\nlast,eBay,2026-12-14T20:30:00Z\nnow,eBay,2026-12-21T20:05:00Z\ntt,TikTok,2026-12-21T20:06:00Z';
+    assert.deepStrictEqual(g.feedNames(rowsFromText(csv)), ['now']);
+  });
+  await t('clearing the wheel keeps this stream\'s winners blocked', () => {
+    const g = new Giveaway(); g.addMany('x,y'); g.removeWinner(0); g.clearWheel();
+    assert.strictEqual(g.add('x').ok, false); assert.ok(g.add('y').ok);
   });
   await t('feed re-sending same buyers adds nothing new', () => {
     const g = new Giveaway();
@@ -40,7 +74,11 @@ const t = async (name, fn) => { await fn(); pass++; console.log('PASS', name); }
   await t('typo removal lets the correct name in', () => {
     const g = new Giveaway(); g.add('jonn'); g.removeEntry('jonn'); assert.ok(g.add('jonn').ok);
   });
-  await t('put back undo', () => { const g = new Giveaway(); g.add('z'); g.removeWinner(0); assert.ok(g.putBack('z')); assert.strictEqual(g.s.entries.length, 1); });
+  await t('undo restores winner to the wheel and off this stream\'s winners', () => {
+    const g = new Giveaway(); g.add('z'); g.removeWinner(0);
+    assert.ok(g.putBack('z')); assert.strictEqual(g.s.entries.length, 1); assert.strictEqual(g.s.winners.length, 0);
+    assert.strictEqual(g.wonThisStream('z'), false);
+  });
   await t('wheel lands exactly on the picked segment (every n up to 60)', () => {
     for (let n = 1; n <= 60; n++) {
       const g = new Giveaway(); for (let i = 0; i < n; i++) g.add('p' + i);

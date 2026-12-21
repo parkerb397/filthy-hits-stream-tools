@@ -41,7 +41,8 @@ window.onload = async function () {
   pd.getElementById('name').value = sw;
   pd.getElementById('add').click();
   await wait(300);
-  ok('past winner cannot re-enter', pd.getElementById('count').textContent === '2 on the wheel');
+  ok('winner blocked this stream', pd.getElementById('count').textContent === '2 on the wheel');
+  ok('panel says "already won this stream"', /already won this stream/.test(pd.getElementById('note').textContent));
   pd.getElementById('hideWinner').click();
   await wait(300);
   ok('hide winner clears it from stream', sd.getElementById('winner').hidden);
@@ -54,6 +55,22 @@ window.onload = async function () {
   sd.getElementById('wheel').click();
   await wait(6200);
   ok('Interact spin: panel follows', !pd.getElementById('winner').hidden && pd.getElementById('count').textContent === '1 on the wheel');
+  // Undo puts the winner back and off this stream's winners
+  var u = pd.getElementById('undo'); u.click(); u.click();
+  await wait(400);
+  G = P.FHWheel.giveaway();
+  ok('undo: back on the wheel, off winners', pd.getElementById('count').textContent === '2 on the wheel' && G.s.winners.length === 1);
+  // Start new stream: wipes wheel + winners on both pages; past winner can enter again
+  var ns = pd.getElementById('newStream'); ns.click(); ns.click();
+  await wait(500);
+  G = P.FHWheel.giveaway();
+  ok('new stream: panel wheel empty', pd.getElementById('count').textContent === '0 on the wheel' && G.s.winners.length === 0);
+  ok('new stream: stream wheel empty', sd.getElementById('count').textContent === '0 on the wheel');
+  pd.getElementById('name').value = sw;
+  pd.getElementById('add').click();
+  await wait(300);
+  ok('new stream: last stream\'s winner can enter again', pd.getElementById('count').textContent === '1 on the wheel');
+  ok('no TikTok anywhere in the panel', !/tiktok/i.test(pd.body.innerText));
   out.push(fails ? 'FAILED ' + fails : 'ALL WHEEL SYNC CHECKS PASSED');
   document.getElementById('out').textContent = out.join('\n');
 };

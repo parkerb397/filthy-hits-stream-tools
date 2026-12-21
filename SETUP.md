@@ -9,7 +9,7 @@ Phone app:
 OBS giveaway wheel (wheel/ folder; setup steps at wheel/setup.html):
 - `wheel/index.html` = on-stream wheel, OBS Browser Source 1080x1080, transparent. Add `?count=0` to hide the count pill.
 - `wheel/panel.html` = control panel, OBS Custom Browser Dock. Add buyers, spin, undo, remove, buyer feed link, settings.
-- Both share browser storage inside OBS and talk over BroadcastChannel (works because both load from the same https site). Rules in lib/giveaway-core.js. No duplicates ever; anyone entered once can never be entered again (Settings > Forget all past buyers resets this).
+- Both share browser storage inside OBS and talk over BroadcastChannel (works because both load from the same https site). Rules in lib/giveaway-core.js (Dec 21 2026): per stream only. Tap **Start new stream** at the top of the panel before each stream; it wipes the wheel and this stream's winners. eBay Live buyers only. No duplicates on the wheel. A winner is removed and can't be added again that stream, but can win again next stream if they buy again.
 - Tests: `node test/core.test.js` (rules + feed parsing) and `test/wheel-sync.html` in a browser (panel drives, on-stream page checked).
 
 ## Why it needs a link (and why that's zero maintenance)
@@ -35,6 +35,6 @@ One-time steps:
 
 ## Known limits (v1)
 - PSA pop by card name: no free source. The PSA POP button searches for it. A live pop count needs a PSA API token (cert lookups) or a paid feed.
-- Auto-adding buyers: Settings has a "Buyer feed link" that pulls names from any JSON list. eBay and TikTok purchases need their API access to fill that list. Manual add works now.
+- Auto-adding buyers: Settings has an "eBay buyer feed link" (JSON or published Google Sheet CSV). Rows marked as another platform are ignored. If the sheet has a Time/Date column, only buyers after "Start new stream" count; without one, rows already in the sheet when the stream started are ignored. Filling that sheet from eBay needs their seller access. Manual add works now.
 - Prices come from TCGdex (TCGplayer + Cardmarket data). pokemontcg.io keys stop working on Mar 1, 2027, so it isn't used.
 - Card reading needs a clear view of the name and the bottom number. Holo glare can block it; tilt the card slightly.

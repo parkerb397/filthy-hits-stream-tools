@@ -17,6 +17,10 @@
 
 <div class="cols">
 <div class="left">
+<div class="stream-bar">
+  <div><div class="eyebrow">This stream</div><div class="fine" id="streamInfo"></div></div>
+  <button class="btn newstream" id="newStream">Start new stream</button>
+</div>
 <div class="preview"><div class="pointer"></div><canvas id="mini" width="900" height="900"></canvas></div>
 <div class="count" id="count">0 on the wheel</div>
 <button class="btn spin" id="spin">Spin</button>
@@ -33,19 +37,19 @@
 
 <div class="right">
 <section>
-  <h3>Add a buyer</h3>
+  <h3>Add an eBay Live buyer</h3>
   <div class="add">
-    <input id="name" type="text" placeholder="Buyer name" autocomplete="off" spellcheck="false">
+    <input id="name" type="text" placeholder="eBay buyer name" autocomplete="off" spellcheck="false">
     <button class="btn" id="add">Add</button>
   </div>
-  <p class="fine">Paste several names at once, separated by commas. Anyone entered before is skipped.</p>
+  <p class="fine">Only people who buy on eBay Live during this stream. Paste several names at once, separated by commas. Names already on the wheel are skipped, and anyone who already won this stream can't be added until next stream.</p>
   <div class="note" id="note"></div>
 </section>
 
 <section>
   <h3>On the wheel <span id="onCount"></span></h3>
   <ul class="people" id="people"></ul>
-  <h3>Recent winners</h3>
+  <h3>Won this stream</h3>
   <ul class="people" id="winners"></ul>
   <p class="fine" id="history"></p>
 </section>
@@ -64,7 +68,7 @@
   <button class="btn line" id="copyStage">Copy the stream wheel link for OBS</button>
   <p class="fine" id="obsStatus"></p>
   <h3>Wheel</h3>
-  <label class="field">Buyer feed link (auto-add buyers: a JSON list or a published Google Sheet CSV link)
+  <label class="field">eBay buyer feed link (auto-add: a JSON list or a published Google Sheet CSV link. Only rows from this stream are used; rows marked TikTok or another platform are ignored.)
     <input id="feed" type="url" placeholder="https://..." spellcheck="false">
   </label>
   <button class="btn line" id="feedSave">Save link</button>
@@ -76,8 +80,7 @@
   </label>
   <div class="danger">
     <button class="btn" id="clear">Clear the wheel</button>
-    <button class="btn" id="reset">Forget all past buyers</button>
-    <p class="fine">Clearing keeps the "already entered" list. Forgetting lets everyone enter again. Both ask you to tap twice.</p>
+    <p class="fine">Clearing empties the wheel but stays in this stream, so this stream's winners still can't be re-added. To start fresh, use "Start new stream" at the top. Both ask you to tap twice.</p>
   </div>
 </details>
 </div>
