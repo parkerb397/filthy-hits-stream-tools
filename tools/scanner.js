@@ -143,7 +143,10 @@
     var code = CardCore.parseSetCode(numText), ix = CardCore.index();
     // v3.8 fix: codes are read upper-case ("SV2A") but stored as printed ("SV2a"); compare case-free.
     if (code && ix.sets.some(function (s) { return s.lang === 'ja' && String(s.abbr || '').toUpperCase() === code; })) { S.lang = 'ja'; return; }
-    if (/\b[A-Z]{2,4}\s*[•·.]?\s*EN\b/.test(String(numText || '').toUpperCase())) { S.lang = 'en'; return; }
+    // v3.9: "PAL EN" only counts with a gap before EN AND a real English set code (the word "BEEN" in OCR noise
+    // used to flip a Japanese Charizard ex to English).
+    var enm = String(numText || '').toUpperCase().match(/\b([A-Z]{2,4})[\s•·.]+EN\b/);
+    if (enm && ix.sets.some(function (s) { return s.lang !== 'ja' && String(s.abbr || '').toUpperCase().split(':')[0] === enm[1]; })) { S.lang = 'en'; return; }
     // v3.8: Japanese cards print the rarity as letters right after the number ("065/165 RR", "201/165 SAR");
     // English cards use a symbol there. Only used to choose between two printings of the same picture.
     if (/\d{2,3}\s*\/\s*\d{2,3}\s*[|l1]?\s*(SAR|CHR|CSR|RRR|RR|AR|SR|UR|HR)/.test(String(numText || '').toUpperCase())) { S.lang = 'ja'; return; }
@@ -162,7 +165,7 @@
   var FORMATS = ['QRCode', 'MicroQRCode', 'Code128', 'Code39', 'DataMatrix', 'PDF417', 'ITF'];
   function certMap() { try { return JSON.parse(localStorage.getItem(CERT_KEY)) || {}; } catch (e) { return {}; } }
   function rememberCert(cert, id) {
-    if (!cert || !id) return;
+    if (!cert || !id || /^label:/.test(id)) return;
     var m = certMap();
     if (m[cert] === id) return;
     m[cert] = id;
@@ -605,7 +608,8 @@
         g.save();
         g.translate(r.x + r.w / 2, r.y + r.h / 2);
         g.rotate(state.rot != null ? state.rot : 0.02);
-        g.filter = 'blur(' + (state.blur != null ? state.blur : 0.7) + 'px) brightness(0.93) contrast(0.92)';
+        var sl0 = state.slab;
+        g.filter = 'blur(' + (state.blur != null ? state.blur : 0.7) + 'px) brightness(' + (sl0 && sl0.tint ? 0.78 : 0.93) + ') contrast(0.92)';
         var k = state.scale || 0.95;
         if (state.slab) {
           // Synthetic graded slab: plastic case, label on top, card below.
@@ -621,6 +625,13 @@
             g.font = (li === 0 ? 'bold ' : '') + fsz + 'px Arial, Helvetica, sans-serif';
             g.fillText(t, x0 + SW * 0.09, y0 + SH * 0.05 + li * fsz * 1.35);
           });
+          // v3.9: PSA's right-hand column (#number, grade words, grade, cert), right-aligned
+          (sl.right || []).forEach(function (t, li) {
+            g.font = 'bold ' + fsz + 'px Arial, Helvetica, sans-serif';
+            g.textAlign = 'right';
+            g.fillText(t, x0 + SW * 0.91, y0 + SH * 0.05 + li * fsz * 1.35);
+            g.textAlign = 'left';
+          });
           if (sl.codeUrl && !sl.codeImg) { sl.codeImg = new Image(); sl.codeImg.src = sl.codeUrl; }
           if (sl.codeImg && sl.codeImg.complete && sl.codeImg.naturalWidth) {   // test slab barcode / QR on the label
             var ci = sl.codeImg, chh = lh * (sl.codeH || 0.78), cww = chh * ci.naturalWidth / ci.naturalHeight;
@@ -628,6 +639,15 @@
           }
           var cw = SW * 0.86, ch = cw * 88 / 63;
           g.drawImage(state.img, -cw / 2, y0 + SH * 0.25 + (SH * 0.72 - ch) / 2, cw, ch);
+          if (sl.tint) {   // warm, dim room light: orange multiply over everything + a glare streak on the label
+            g.filter = 'none';
+            g.globalCompositeOperation = 'multiply';
+            g.fillStyle = 'rgb(255,196,120)'; g.fillRect(x0, y0, SW, SH);
+            g.globalCompositeOperation = 'source-over';
+            var gl = g.createLinearGradient(x0, y0, x0 + SW, y0 + lh);
+            gl.addColorStop(0.35, 'rgba(255,250,235,0)'); gl.addColorStop(0.5, 'rgba(255,250,235,0.33)'); gl.addColorStop(0.62, 'rgba(255,250,235,0)');
+            g.fillStyle = gl; g.fillRect(x0, y0, SW, lh + SH * 0.05);
+          }
         } else {
           g.drawImage(state.img, -r.w * k / 2, -r.h * k / 2, r.w * k, r.h * k);
         }
@@ -656,7 +676,9 @@
 
   // Cut a strip out of the card, enlarge it, stretch the contrast for the reader.
   // bin=true also turns it into crisp black-on-white (local threshold), best for tiny numbers on busy art.
-  function grab(r, fx0, fy0, fx1, fy1, targetW, invert, bin) {
+  // v3.9 wb=true: white-balance first (each colour channel stretched on its own), so a slab label under warm,
+  // dim room light reads like a label in daylight before it is turned grey.
+  function grab(r, fx0, fy0, fx1, fy1, targetW, invert, bin, wb) {
     var v = $('cam');
     var sx = r.x + r.w * fx0, sy = r.y + r.h * fy0, sw = r.w * (fx1 - fx0), sh = r.h * (fy1 - fy0);
     var vw = v.videoWidth, vh = v.videoHeight;
@@ -671,6 +693,19 @@
     g.imageSmoothingQuality = 'high';
     g.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
     var img = g.getImageData(0, 0, c.width, c.height), d = img.data, n = d.length / 4, i;
+    if (wb) {
+      var lo3 = [0, 0, 0], hi3 = [255, 255, 255];
+      for (var ch = 0; ch < 3; ch++) {
+        var h3 = new Uint32Array(256), a3 = 0, cut3 = n * 0.01, q3;
+        for (i = 0; i < n; i++) h3[d[i * 4 + ch]]++;
+        for (q3 = 0; q3 < 255 && (a3 += h3[q3]) < cut3; q3++); lo3[ch] = q3; a3 = 0;
+        for (q3 = 255; q3 > 0 && (a3 += h3[q3]) < cut3; q3--); hi3[ch] = q3;
+      }
+      for (i = 0; i < n; i++) for (ch = 0; ch < 3; ch++) {
+        var vv = (d[i * 4 + ch] - lo3[ch]) * 255 / Math.max(24, hi3[ch] - lo3[ch]);
+        d[i * 4 + ch] = vv < 0 ? 0 : vv > 255 ? 255 : vv;
+      }
+    }
     var hist = new Uint32Array(256), Y = new Uint8ClampedArray(n);
     for (i = 0; i < n; i++) {
       var y = (0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2]) | 0;
@@ -787,7 +822,7 @@
     S.ev.card.reset(); S.ev.slab.reset();
     S.slabHint = false; S.slabInfo = {}; S.prevId = null; S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } };
     S.artAgree = { id: null, n: 0 }; S.slabTries = 0; S.lastArt = null;
-    S.certOk = false; S.certDone = null; S.certVotes = {}; S.certFrom = null;
+    S.certOk = false; S.certDone = null; S.certVotes = {}; S.certFrom = null; S.labelVotes = {};
     S.lang = null; S.langReads = 0; S.langPending = false;
     S.gen = (S.gen || 0) + 1;
   }
@@ -859,10 +894,10 @@
       // 2) text reading: backup when the artwork isn't clear, tie-breaker for reprints, grade/cert for slabs.
       var a, bl, br, cc = null;
       if (ph === 'slab') {
-        a = grab(box, 0.02, 0.01, 0.98, 0.27, 1300, false, false);
+        a = grab(box, 0.02, 0.01, 0.98, 0.27, 1800, false, false, true);    // v3.9: bigger + white-balanced label
         bl = grab(box, 0.05, 0.9, 0.56, 0.975, 1500, inv, false);
         br = grab(box, 0.44, 0.9, 0.95, 0.975, 1500, inv, false);
-        if (!S.certOk && w.cert) cc = grab(box, 0.02, 0.01, 0.98, 0.27, 1800, false, false);   // label, bigger, for the cert digits
+        if (!S.certOk && w.cert) cc = grab(box, 0.02, 0.01, 0.98, 0.27, 2200, false, false, true);   // label, bigger, for the cert digits
       } else {
         a = grab(box, 0.03, 0.012, 0.86, 0.15, 1000, inv && S.frames % 4 === 1, false);
         bl = grab(box, 0.0, 0.915, 0.58, 0.995, 1500, inv, false);
@@ -883,9 +918,11 @@
         }
         if (ph === 'slab') {
           if (one.slab && (one.slab.grader || one.slab.grade || one.slab.cert)) S.slabHint = true;
-          ['grader', 'grade', 'gradeLabel'].concat(S.certOk ? [] : ['cert']).forEach(function (k) { if (one.slab && one.slab[k]) S.slabInfo[k] = one.slab[k]; });
+          ['grader', 'grade', 'gradeLabel', 'labelName', 'year'].concat(S.certOk ? [] : ['cert']).forEach(function (k) { if (one.slab && one.slab[k]) S.slabInfo[k] = one.slab[k]; });
+          if (one.slab && one.slab.lang === 'ja' && S.slabHint) S.lang = 'ja';     // v3.9: PSA writes "JP" on Japanese cards
           // Cert from the printed label: the digits-only read first, the full label read as a second vote.
           certVote([txt[3], one.slab && one.slab.cert]);
+          labelVote(one, th);
         }
         var res = S.ev[ph].add(one);
         if (ph === 'slab') res.slab = S.slabInfo;
@@ -932,6 +969,56 @@
     }
     // Not certain: never guess on screen. Keep the last card up, keep scanning, same calm message.
     if (S.lockedGen !== S.gen) status(SCANNING, 'reading');
+  }
+  // v3.9 LABEL-FIRST: a real slab label that names a card the index can't place (or one that contradicts what the
+  // artwork showed) is shown as the label itself once two frames read the same thing. Never a substitute card.
+  function labelVote(one, th) {
+    var L = one.labelOnly;
+    if (!L || !S.slabHint) return;
+    var v = S.labelVotes || (S.labelVotes = {});
+    v[L.key] = (v[L.key] || 0) + 1;
+    if (v[L.key] < 2) return;
+    var cur = S.shownId && byId(S.shownId);
+    if (cur && /^label:/.test(S.shownId)) cur = null;
+    // v3.9: a locked card only gives way to POSITIVE contradiction: a JP mark on an English card, or a different
+    // printed number read 3+ times. A label without "JP" proves nothing (many Japanese slabs don't say it).
+    var numClash = cur && !CardCore.sameNumber(cur.localId, L.number), langClash = cur && L.lang === 'ja' && cur.set.lang !== 'ja';
+    var agrees = cur && !langClash && (!numClash || v[L.key] < 3);
+    if (agrees || S.shownLabel === L.key) return;
+    S.lockThumb = th; S.movedOn = false;
+    renderLabel(L);
+    status('Got it', 'locked');
+  }
+  function renderLabel(L) {
+    var slab = S.slabInfo;
+    S.shownId = 'label:' + L.key; S.shownLabel = L.key; S.lockedGen = S.gen; S.shownSlab = true; S.shownGroup = false;
+    var name = L.name.toLowerCase().replace(/(^|[\s\-'])([a-z])/g, function (m, a, c) { return a + c.toUpperCase(); });
+    var pseudo = { name: name, localId: L.number, set: { lang: L.lang || 'en', name: L.set || '', abbr: L.set || '', date: L.year ? L.year + '-01-01' : '' } };
+    var html = '<div class="ci-top"><div class="who"><div class="eyebrow">' + (L.lang === 'ja' ? 'Japanese · ' : '') + esc(L.set || 'Graded card') +
+      (L.year ? ' · ' + esc(L.year) : '') + '</div><h2>' + esc(name) + ' #' + esc(L.number) + '</h2>' +
+      (L.variety ? '<div class="en-name">' + esc(L.variety.toLowerCase()) + '</div>' : '') +
+      '<div class="badges"><span class="badge maybe">Read from the label</span></div></div></div>' +
+      popHtml(slab) + factsHtml(pseudo, slab, null);
+    var box = $('cardInfo');
+    box.innerHTML = html; box.scrollTop = 0;
+  }
+  // v3.9 POP section: only for slabs. PSA's population needs their login/API, so without a saved PSA token this
+  // shows grade + cert and a one-tap link to PSA's own cert page, where the pop is listed.
+  function popHtml(slab) {
+    if (!slab || !(slab.grade || slab.cert)) return '';
+    var g = (slab.grader || 'Graded') + (slab.grade ? ' ' + slab.grade : '');
+    var link = CardCore.lookupLinks({ name: '', localId: '', set: { name: '' } }, slab).cert;
+    var pop = slab.pop ? '<div><span>Pop at ' + esc(slab.grade || 'grade') + '</span><b>' + esc(slab.pop.at) + '</b></div>' +
+      (slab.pop.higher != null ? '<div><span>Higher</span><b>' + esc(slab.pop.higher) + '</b></div>' : '') : '';
+    return '<div class="pop"><div class="eyebrow">Pop</div><div class="facts">' +
+      '<div><span>Grade</span><b>' + esc(g) + '</b></div>' + (slab.cert ? '<div><span>Cert</span><b>' + esc(slab.cert) + '</b></div>' : '') + pop +
+      '</div>' + (link ? '<a class="pop-link" href="' + esc(link) + '" target="_blank" rel="noopener">Pop report</a>' : '') + '</div>';
+  }
+  // v3.9: 2-3 short facts, random each scan, never the lines shown on the last few cards. All local, no network.
+  function factsHtml(c, slab, details) {
+    if (!window.FunFacts || !FunFacts.loaded()) return '<div class="quick-facts" id="ciFacts"></div>';
+    var list = FunFacts.pick(c, { slab: slab, details: details });
+    return '<div class="quick-facts" id="ciFacts">' + list.map(function (l) { return '<div>' + esc(l) + '</div>'; }).join('') + '</div>';
   }
   // v3.8: Japanese name reader. Only runs while a card with the same picture in English and Japanese is
   // waiting on its language; it looks for Japanese letters (kana/kanji) in the name strip.
@@ -995,37 +1082,32 @@
     var la = S.lastArt, pool = la && la.group && la.group.indexOf(c) >= 0 ? la.group : (S.twinPool && S.twinPool.indexOf(c) >= 0 ? S.twinPool : null);
     S.twinPool = pool;
     var otherLang = c.set.lang === 'ja' ? 'en' : 'ja', twin = pool && twinIn(c, otherLang, pool);
-    var enName = c.set.lang === 'ja' ? (twin && twin.name) : null;
+    // v3.9: the English name comes from the local Pokedex (or the twin, or the slab label), never the network.
+    var enName = c.set.lang === 'ja' ? ((twin && twin.name) || (window.FunFacts && FunFacts.englishName(c)) ||
+      (slab && slab.labelName ? slab.labelName.charAt(0) + slab.labelName.slice(1).toLowerCase() : null)) : null;
     if (twin) badges += '<button class="badge lang-flip" data-id="' + esc(CardCore.cardId(twin)) + '">' +
       (c.set.lang === 'ja' ? 'JP card · switch to English' : 'EN card · switch to Japanese') + '</button>';
     var year = String(c.set.date || '').slice(0, 4);
-    var ix = CardCore.index(), extra = { printings: ix ? SellingPoints.printings(ix.cards, c.name) : null };
+    S.shownLabel = null;
     var html = '<div class="ci-top">' + (img ? '<img src="' + esc(img) + '" alt="">' : '') +
-      '<div class="who"><div class="eyebrow">' + (c.set.lang === 'ja' ? 'Japanese · ' : '') + esc(c.set.name) + (year ? ' · ' + esc(year) : '') + '</div><h2>' + esc(c.name) + '</h2>' +
+      '<div class="who"><div class="eyebrow">' + (c.set.lang === 'ja' ? 'Japanese · ' + esc(c.set.abbr || c.set.name) : esc(c.set.name)) + (year ? ' · ' + esc(year) : '') +
+      ' · #' + esc(c.localId) + '</div><h2>' + esc(c.name) + '</h2>' +
       (enName ? '<div class="en-name">' + esc(enName) + ' (English name)</div>' : '') +
       (badges ? '<div class="badges">' + badges + '</div>' : '') + '</div></div>' +
-      '<div id="ciStory"></div>' +
+      popHtml(slab) + factsHtml(c, slab, null) +
       '<div class="price-mini" id="ciPrice">Ballpark price loading</div>' +
-      linksHtml(c, slab) + altsHtml(group && group.length > 1 ? { ranked: group.map(function (g) { return { card: g }; }).concat((res && res.ranked) || []) } : res, id);
+      // v3.9: eBay sold / graded price / pop search links taken off the card view for Scott (linksHtml kept below).
+      altsHtml(group && group.length > 1 ? { ranked: group.map(function (g) { return { card: g }; }).concat((res && res.ranked) || []) } : res, id);
     var box = $('cardInfo');
     box.innerHTML = html;
     box.scrollTop = 0;
     bindAlts(box);
-    var full = null, still = function () { return S.shownId === id; };
-    paintStory(null, c, slab, extra, true);
+    var still = function () { return S.shownId === id; };
     CardCore.getCard(id).then(function (d) {
       if (!still()) return;
-      full = d;
-      fillPrice(d);
-      paintStory(d, c, slab, extra, true);
-      var waits = [];
-      if (d.illustrator) waits.push(artistCards(d.illustrator).then(function (l) { extra.artistCards = l; }).catch(function () {}));
-      if (d.dexId && d.dexId[0]) waits.push(species(d.dexId[0]).then(function (s) { extra.species = s; }).catch(function () {}));
-      waits.forEach(function (w) { w.then(function () { if (still()) paintStory(full, c, slab, extra, true); }); });
-      Promise.all(waits).then(function () { if (still()) paintStory(full, c, slab, extra, false); });
+      fillPrice(d);                                  // the price call was already made per card; facts stay local
     }).catch(function () {
       if (!still()) return;
-      paintStory(null, c, slab, extra, false);
       $('ciPrice').textContent = 'More details need Wi-Fi';
     });
   }

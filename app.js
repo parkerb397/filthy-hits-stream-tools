@@ -5,7 +5,7 @@
  */
 (function () {
   'use strict';
-  var VERSION = '3.8.0';   // keep in sync with version.json and sw.js
+  var VERSION = '3.9.0';   // keep in sync with version.json and sw.js
   var tools = [];
   var current = null;
   var settingsKey = 'fh.settings.v1';
@@ -23,6 +23,10 @@
       if (!r.ok) throw new Error('index ' + r.status);
       return r.json();
     }).then(function (json) { return window.CardCore.loadIndex(json); }),
+
+    // v3.9: local Pokedex for the on-screen facts (cached by the service worker; no per-scan calls).
+    dex: fetch('data/dex.json').then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { if (j && window.FunFacts) window.FunFacts.load(j); return j; }).catch(function () { return null; }),
 
     saveSettings: function () { localStorage.setItem(settingsKey, JSON.stringify(FH.settings)); },
 

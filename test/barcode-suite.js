@@ -114,6 +114,24 @@
           return until(function () { return (JSON.parse(localStorage.getItem('fh.certmap.v1') || '{}'))['72458193'] === 'sv03.5-199'; }, 6000);
         }).then(function (r) { check('OCR cert remembered with the right card', r.ok); });
       },
+      function () {   // 3c) v3.9 THE slab from the Commander's photo: Japanese McDonald's Pikachu, PSA 10, warm dim light, glare,
+                      //     no readable barcode. TCGdex has no picture of it, so only the LABEL can identify it.
+        localStorage.removeItem('fh.certmap.v1');
+        var sl = { color: '#c8102e', tint: true, lines: ['2025 POKEMON M-P JP', 'PIKACHU', 'McDONALD\'S'], right: ['#020', 'GEM MT', '10', '134328464'] };
+        FH.scanner.setFake('test/fixtures/ja_M-P_020.png', sl);
+        look({ blur: 0.9, rot: 0.015, scale: 0.92 });
+        var seen = {}, spy = setInterval(function () { if (S.shownId) seen[S.shownId] = 1; }, 40);
+        return until(function () { return S.shownId === 'ja-M-P-020' && S.slabInfo.grader === 'PSA' && S.slabInfo.grade === '10' && S.slabInfo.cert === '134328464'; }, 30000).then(function (r) {
+          clearInterval(spy); if (S.shownId) seen[S.shownId] = 1;
+          var wrong = Object.keys(seen).filter(function (k) { return k !== 'ja-M-P-020' && !/^label:ja\|.*PIKACHU\|20$/.test(k); });
+          check('McDonald\'s Pikachu slab -> Pikachu 020/M-P JP, PSA 10, cert 134328464', r.ok,
+            r.ms + 'ms shown=' + S.shownId + ' grade=' + S.slabInfo.grade + ' cert=' + S.slabInfo.cert + ' label=' + JSON.stringify((S.last || {}).nameText || ''));
+          check('McDonald\'s Pikachu slab: no wrong card shown at any point', wrong.length === 0, 'seen ' + Object.keys(seen).join(', '));
+          var card = document.getElementById('cardInfo').textContent;
+          check('Pikachu slab view shows English name, POP section and 2-3 facts', /Pikachu \(English name\)/.test(card) && !!document.querySelector('#cardInfo .pop-link') &&
+            document.querySelectorAll('#ciFacts div').length >= 2 && !document.querySelector('#cardInfo .links'), card.slice(0, 200));
+        });
+      },
       function () {   // 4) Tap the camera: a careful scan of a raw card
         FH.scanner.setFake('test/fixtures/base_base1_4.png', null);
         look({ blur: 1.0, rot: 0.03, scale: 0.9 });
