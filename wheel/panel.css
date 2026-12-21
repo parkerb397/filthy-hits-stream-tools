@@ -57,3 +57,18 @@ details .btn{width:100%}
 .danger{margin-top:10px;display:flex;flex-direction:column;gap:8px}
 .danger .btn{background:transparent;border-color:rgba(229,96,95,.55);color:var(--red);min-height:42px;font-size:.9rem}
 .foot{text-align:center}
+.cols,.left,.right{display:flex;flex-direction:column;gap:12px}
+details h3{margin:4px 0 6px}
+details .btn+.btn{margin-top:8px}
+/* A full window on the monitor: big live wheel on the left, controls on the right. */
+@media (min-width:860px){
+  body{max-width:1280px;padding:20px 28px 24px}
+  header{flex-direction:row;align-items:center;justify-content:space-between}
+  .cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(340px,1fr);gap:28px;align-items:start}
+  .left{position:sticky;top:20px}
+  .preview{width:min(100%,68vh)}
+  .count{font-size:1.1rem}
+  .spin{min-height:80px;font-size:2rem}
+  .winner h2{font-size:3rem}
+  .people{max-height:34vh}
+}

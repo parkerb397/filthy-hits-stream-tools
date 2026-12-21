@@ -118,7 +118,7 @@
   $('sound').checked = !!m0.sound;
   $('joins').checked = !!m0.showJoins;
   $('hold').value = m0.holdSecs;
-  function setMeta(k, v) { var m = W.meta(); m[k] = v; W.saveMeta(m); }
+  function setMeta(k, v) { var m = W.meta(); m[k] = v; W.saveMeta(m); W.send('state'); }
   $('sound').onchange = function () { setMeta('sound', this.checked); };
   $('joins').onchange = function () { setMeta('showJoins', this.checked); };
   $('hold').onchange = function () { setMeta('holdSecs', Math.max(5, Math.min(120, Number(this.value) || 20))); };
@@ -157,15 +157,39 @@
 
   // ---- is the on-stream wheel there? ----
   function link() {
-    var ok = Date.now() - lastPong < 7000;
+    var ok = Date.now() - lastPong < 7000, r = W.relayState();
     $('link').className = 'link' + (ok ? ' ok' : '');
-    $('linkText').textContent = ok ? 'Stream wheel connected' : 'Stream wheel not found. Is the Browser Source in this scene?';
+    var why = {
+      needpw: 'OBS wants a password. Open Settings below.',
+      badpw: 'OBS rejected the password. Check it in Settings below.',
+      off: 'Can\'t reach OBS. Is OBS open with its WebSocket server on?',
+      connecting: 'Connecting to OBS...'
+    }[r];
+    $('linkText').textContent = ok ? 'Stream wheel connected' : (why || 'Stream wheel not found. Is the Browser Source in this scene?');
+    $('obsStatus').textContent = r === 'ok' ? 'Linked to OBS.' : (why || '');
   }
   W.on(function (msg) {
     if (msg.type === 'pong') { lastPong = Date.now(); link(); }
+    else if (msg.type === 'hello') W.send('state');
     else if (msg.type === 'spin') playSpin(msg.data);
     else if (msg.type === 'state') render();
   });
+  W.onRelay(function () { link(); });
+
+  // ---- OBS link settings ----
+  var c0 = W.conn();
+  $('obsPw').value = c0.pw;
+  $('obsPort').value = c0.port === 4455 ? '' : c0.port;
+  $('obsSave').onclick = function () { W.setConn($('obsPort').value, $('obsPw').value); note('Connecting to OBS...'); };
+  $('copyStage').onclick = function () {
+    var c = W.conn(), u = new URL('index.html', location.href), q = [];
+    if (c.pw) q.push('pw=' + encodeURIComponent(c.pw));
+    if (c.port !== 4455) q.push('port=' + c.port);
+    var url = u.href + (q.length ? '?' + q.join('&') : '');
+    var done = function () { note('Copied. In OBS, paste it as the URL of the Giveaway Wheel Browser Source.'); };
+    if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, function () { note(url); });
+    else note(url);
+  };
   setInterval(function () { W.send('ping'); setTimeout(link, 1500); }, 3000);
   W.send('ping');
 
@@ -179,5 +203,6 @@
   setTimeout(link, 1500);
   fetch('../version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); })
     .then(function (v) { $('ver').textContent = 'Filthy Hits Stream Tools v' + v.version; }).catch(function () {});
+  W.start('panel');
   W.watchForUpdates(function () { return playing; });
 })();

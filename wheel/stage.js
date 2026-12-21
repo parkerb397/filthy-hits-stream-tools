@@ -72,5 +72,6 @@
   }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(refresh);
   W.send('pong', { playing: false });
+  W.start('stage');
   W.watchForUpdates(function () { return playing || !$('winner').hidden; });
 })();

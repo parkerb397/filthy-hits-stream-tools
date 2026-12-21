@@ -15,7 +15,9 @@
   <div class="link" id="link"><span class="dot"></span><span id="linkText">Looking for the stream wheel</span></div>
 </header>
 
-<div class="preview"><div class="pointer"></div><canvas id="mini" width="520" height="520"></canvas></div>
+<div class="cols">
+<div class="left">
+<div class="preview"><div class="pointer"></div><canvas id="mini" width="900" height="900"></canvas></div>
 <div class="count" id="count">0 on the wheel</div>
 <button class="btn spin" id="spin">Spin</button>
 
@@ -27,7 +29,9 @@
     <button class="btn line" id="undo">Undo</button>
   </div>
 </div>
+</div>
 
+<div class="right">
 <section>
   <h3>Add a buyer</h3>
   <div class="add">
@@ -48,6 +52,18 @@
 
 <details>
   <summary>Settings</summary>
+  <h3>Link to OBS</h3>
+  <p class="fine">In OBS: Tools &gt; WebSocket Server Settings &gt; tick Enable. If "Enable Authentication" is ticked, copy that password here.</p>
+  <label class="field">OBS password (leave blank if authentication is off)
+    <input id="obsPw" type="password" autocomplete="off" spellcheck="false">
+  </label>
+  <label class="field">OBS port
+    <input id="obsPort" type="number" min="1" max="65535" placeholder="4455">
+  </label>
+  <button class="btn line" id="obsSave">Save and connect</button>
+  <button class="btn line" id="copyStage">Copy the stream wheel link for OBS</button>
+  <p class="fine" id="obsStatus"></p>
+  <h3>Wheel</h3>
   <label class="field">Buyer feed link (auto-add buyers: a JSON list or a published Google Sheet CSV link)
     <input id="feed" type="url" placeholder="https://..." spellcheck="false">
   </label>
@@ -64,6 +80,8 @@
     <p class="fine">Clearing keeps the "already entered" list. Forgetting lets everyone enter again. Both ask you to tap twice.</p>
   </div>
 </details>
+</div>
+</div>
 
 <p class="fine foot" id="ver"></p>
 
