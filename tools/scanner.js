@@ -1034,13 +1034,13 @@
     var slab = S.slabInfo;
     S.lastLabel = L; S.shownId = 'label:' + L.key; S.shownLabel = L.key; S.lockedGen = S.gen; S.shownSlab = true; S.shownGroup = false; FH.lastCardAt = Date.now();
     var name = L.name.toLowerCase().replace(/(^|[\s\-'])([a-z])/g, function (m, a, c) { return a + c.toUpperCase(); });
-    var pseudo = { name: name, localId: L.number, set: { lang: L.lang || 'en', name: L.set || '', abbr: L.set || '', date: L.year ? L.year + '-01-01' : '' } };
+    var pseudo = { name: name, localId: L.number, variety: L.variety, set: { lang: L.lang || 'en', name: L.set || '', abbr: L.set || '', date: L.year ? L.year + '-01-01' : '' } };
     var html = '<div class="ci-top"><div class="who"><div class="eyebrow">' + (L.lang === 'ja' ? 'Japanese card' : 'Graded card') +
       '</div><h2>' + esc(name) + '</h2>' +
       (L.variety ? '<div class="en-name">' + esc(L.variety.toLowerCase()) + '</div>' : '') +
       '<div class="badges">' + (slab.cert ? '<span class="badge">Cert ' + esc(slab.cert) + '</span>' : '') +
       '<span class="badge maybe">Read from the label</span></div></div></div>' +
-      infoHtml(pseudo, { label: true }) + popHtml(slab) + factsHtml(pseudo, slab, null);
+      factsHtml(pseudo, slab) + infoHtml(pseudo, { label: true }) + popHtml(slab);
     var box = $('cardInfo');
     box.innerHTML = html; box.scrollTop = 0;
   }
@@ -1067,8 +1067,8 @@
     var F = window.FunFacts, a = $('ciArtist'), r = $('ciRarity');
     if (a) a.textContent = d && d.illustrator && (!F || F.english(d.illustrator)) ? d.illustrator : 'Not listed';
     if (r) {
-      var rn = d && F ? F.rarityName(d.rarity) : (d && d.rarity) || '', note = F ? F.rarityNote(rn) : '';
-      r.innerHTML = esc(rn || 'Not listed') + (note ? '<em>' + esc(note) + '</em>' : '');
+      var rn = d && F ? F.rarityName(d.rarity) : (d && d.rarity) || '';
+      r.textContent = rn || 'Not listed';
     }
   }
   function infoOffline() {
@@ -1083,22 +1083,21 @@
       (slab.pop.higher != null ? '<div><span>Graded higher</span><b>' + esc(slab.pop.higher) + '</b></div>' : '') +
       '</div></div>';
   }
-  // v4.0: 5-7 short facts per card. The first 5 are local (instant, offline); when the card's details load,
-  // addDetailFacts() appends card-specific ones (attacks, HP, artist, rarity...) up to 7. Lines never reshuffle.
-  function factsHtml(c, slab, details, n) {
+  // v4.4: selling points, strongest first. Local ones show instantly; when the card's details load,
+  // paintPoints() re-ranks the list with them and fades in the new lines.
+  function factsHtml(c, slab) {
     if (!window.FunFacts || !FunFacts.loaded()) return '<div class="quick-facts" id="ciFacts"></div>';
-    if (!FunFacts.hasIndex() && CardCore.index()) FunFacts.loadIndex(CardCore.index().cards);   // print-history facts
-    var list = FunFacts.pick(c, { slab: slab, details: details, n: n });
-    return '<div class="quick-facts" id="ciFacts"><div class="eyebrow">Random facts</div><ol>' +
-      list.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol></div>';
+    if (!FunFacts.hasIndex() && CardCore.index()) FunFacts.loadIndex(CardCore.index().cards);
+    return '<div class="quick-facts" id="ciFacts"><div class="eyebrow">Selling points</div><ol>' +
+      FunFacts.pick(c, { slab: slab }).map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol></div>';
   }
-  function addDetailFacts(c, d) {
+  function paintPoints(c, slab, d) {
     var box = $('ciFacts'), ol = box && box.querySelector('ol');
-    if (!ol || !window.FunFacts || !FunFacts.more) return;
-    var have = Array.prototype.map.call(ol.children, function (li) { return li.textContent; });
-    FunFacts.more(c, d, have, FunFacts.MAX || 7).forEach(function (l) {
-      var li = document.createElement('li'); li.className = 'new'; li.textContent = l; ol.appendChild(li);
-    });
+    if (!ol || !window.FunFacts) return;
+    var had = Array.prototype.map.call(ol.children, function (li) { return li.textContent; });
+    ol.innerHTML = FunFacts.pick(c, { slab: slab, details: d }).map(function (l) {
+      return '<li' + (had.indexOf(l) < 0 ? ' class="new"' : '') + '>' + esc(l) + '</li>';
+    }).join('');
   }
   // v3.8: Japanese name reader. Only runs while a card with the same picture in English and Japanese is
   // waiting on its language; it looks for Japanese letters (kana/kanji) in the name strip.
@@ -1174,7 +1173,7 @@
     var html = '<div class="ci-top">' + (img ? '<img src="' + esc(img) + '" alt="">' : '') +
       '<div class="who"><div class="eyebrow">' + (isJa ? 'Japanese card' : 'English card') + '</div><h2>' + esc(title) + '</h2>' +
       (badges ? '<div class="badges">' + badges + '</div>' : '') + '</div></div>' +
-      infoHtml(c) + popHtml(slab) + factsHtml(c, slab, null, 5) +
+      factsHtml(c, slab) + popHtml(slab) + infoHtml(c) +
       '<div class="price-mini" id="ciPrice">Ballpark price loading</div>' +
       // v3.9: eBay sold / graded price / pop search links taken off the card view for Scott (linksHtml kept below).
       altsHtml(group && group.length > 1 ? { ranked: group.map(function (g) { return { card: g }; }).concat((res && res.ranked) || []) } : res, id);
@@ -1187,7 +1186,7 @@
       if (!still()) return;
       fillInfo(d);
       fillPrice(d);
-      addDetailFacts(c, d);                          // v4.0: top the random facts up to 7 with this card's own details
+      paintPoints(c, slab, d);
     }).catch(function () {
       if (!still()) return;
       infoOffline();
@@ -1338,6 +1337,9 @@
           if (!name && !num) { $('tName').focus(); return; }
           FH.cardIndex.then(function () {
             var list = CardCore.typedSearch(name, num);
+            // A lettered number (SWSH020, TG12, GG05) typed in full is one exact card: open it.
+            var exact = /^[a-z]+\d+$/i.test(num) ? list.filter(function (c) { return String(c.localId).toUpperCase() === num.toUpperCase(); }) : [];
+            if (exact.length === 1) list = exact;
             if (list.length === 1) { FH.closeSheet(); var wrong = S.shownId; render(list[0], null, 'sure'); S.rejected = wrong !== S.shownId ? wrong : null; S.lockThumb = S.lastThumbSafe(); S.movedOn = false; status('Got it', 'locked'); return; }
             if (!list.length) { $('tOut').innerHTML = '<p class="fine">Nothing found. Check the spelling.</p>'; return; }
             $('tOut').innerHTML = '<div class="choices">' + tiles(list.slice(0, 24)) + '</div>';

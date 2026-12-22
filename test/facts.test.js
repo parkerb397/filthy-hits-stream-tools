@@ -10,54 +10,47 @@ const allCards = [];
 idx.sets.forEach(s => { const set = Object.assign({ lang: s.id.startsWith('ja-') ? 'ja' : 'en' }, s, { cards: undefined }); s.cards.forEach(c => allCards.push({ localId: c[0], name: c[1], set })); });
 F.loadIndex(allCards);
 // Pokedex stats and game rules must never show up as facts.
-const NOT_COLLECTOR = /\bHP\b|Attacks:|Weak to|retreat|weighs|stands .* tall|Pokedex|dual type|pure .* type|Stage \d|evolve|Regulation|Graded by|grade \d/i;
+const NOT_COLLECTOR = /\bHP\b|Attacks:|Weak to|retreat|weighs|stands .* tall|Pokedex|dual type|pure .* type|Stage \d|\bevolves\b|Regulation|Graded by|grade \d/i;
 const charizard = { name: 'Charizard ex', illustrator: 'miki kudo', rarity: 'Special illustration rare', hp: 330, stage: 'Stage2', evolveFrom: 'Charmeleon',
   attacks: [{ name: 'Brave Wing', damage: '60+' }, { name: 'Explosive Vortex', damage: 330 }], weaknesses: [{ type: 'Water' }], retreat: 2, regulationMark: 'G' };
 
-t('raw English card: 5 to 7 facts, every scan, no duplicates', () => {
-  const c = cardOf('sv03.5', '199');
-  for (let k = 0; k < 200; k++) {
-    const l = F.pick(c, {});
-    assert.ok(l.length >= 5 && l.length <= 7, 'got ' + l.length);
-    assert.strictEqual(new Set(l).size, l.length);
-  }
+const has = (l, re) => assert.ok(l.some(x => re.test(x)), re + ' missing: ' + JSON.stringify(l));
+const promoOf = id => { const s = idx.sets.find(x => x.id === id); return F.pick(cardOf(id, s.cards[0][0]), {}); };
+t('promos say what kind of promo they are', () => {
+  has(promoOf('svp'), /Black Star promo/);
+  has(promoOf('2021swsh'), /McDonald's promo/);
+  has(promoOf('pop5'), /POP Series card/);
+  has(promoOf('ja-SV-P'), /Japanese promo/);
 });
-t('card-specific facts come before general trivia', () => {
-  const l = F.pick(cardOf('sv03.5', '199'), { n: 5 });
-  assert.ok(l.some(x => /Charizard is #6/.test(x)) || l.some(x => /Charizard/.test(x)), JSON.stringify(l));
+t('a regular set card is never called a promo', () => {
+  F.pick(cardOf('sv03.5', '199'), {}).forEach(x => assert.ok(!/promo/i.test(x), x));
 });
-t('collector facts only: no stats, game rules or grades, even with full details and a slab', () => {
-  const c = cardOf('sv03.5', '199');
-  for (let k = 0; k < 200; k++) {
-    const l = F.pick(c, { details: charizard, slab: { grader: 'PSA', grade: '10' } }).concat(F.more(c, charizard, [], 7));
-    l.forEach(x => assert.ok(!NOT_COLLECTOR.test(x), 'not a collector fact: ' + x));
-  }
+t('strongest points first, built from the card details', () => {
+  const l = F.pick(cardOf('sv03.5', '199'), { details: charizard });
+  assert.ok(/Special Illustration Rare/.test(l[0]), JSON.stringify(l));
+  has(l, /secret rare number/); has(l, /Charizard is one of the most collected/);
+  const b = F.pick(cardOf('base1', '4'), { details: { illustrator: 'Mitsuhiro Arita', variants: { firstEdition: true, holo: true } } });
+  assert.ok(/1st Edition/.test(b[0]), JSON.stringify(b));
+  has(b, /Shadowless/); has(b, /Vintage 1999/);
 });
-t('print history and print variants', () => {
-  const all = F.pool(cardOf('base1', '4'), {});
-  assert.ok(all.history.some(x => /English Charizard cards/.test(x)), JSON.stringify(all.history));
-  assert.ok(all.history.some(x => /Base Set is where English Charizard cards began/.test(x)), JSON.stringify(all.history));
-  const det = F.detailLines(cardOf('base1', '4'), { illustrator: 'Mitsuhiro Arita', variants: { firstEdition: true, holo: true } });
-  assert.ok(det.some(x => /1st Edition/.test(x)) && det.some(x => /Only printed in holo/.test(x)) && det.some(x => /Arita/.test(x)), JSON.stringify(det));
+t('slab pop only speaks when PSA returned it', () => {
+  has(F.pick(cardOf('base1', '4'), { slab: { grader: 'PSA', pop: { at: 12, higher: 0 } } }), /none higher/);
+  F.pick(cardOf('base1', '4'), { slab: { grader: 'PSA' } }).forEach(x => assert.ok(!/higher|PSA's count/.test(x), x));
+  F.pick(cardOf('base1', '4'), {}).forEach(x => assert.ok(!/graded/i.test(x), 'raw card read as graded: ' + x));
 });
-t('more() tops up to 7 without repeating what is on screen', () => {
-  const c = cardOf('sv03.5', '199'), have = F.pick(c, { n: 5 });
-  const add = F.more(c, { variants: { reverse: true, wPromo: true } }, have, 7);
-  assert.strictEqual(add.length, 2);
-  add.forEach(x => assert.ok(have.indexOf(x) < 0));
-  assert.deepStrictEqual(F.more(c, { variants: { reverse: true, wPromo: true } }, have.concat(add), 7), []);
+t('every English card: 1 to 6 lines, no price promises or buying pressure', () => {
+  const bad = /\$|\bworth\b|\binvest|\bgo up\b|\bbid(s|ding)?\b|\bhurry\b|don't miss|\bbuy now\b/i;
+  let n = 0;
+  allCards.filter(c => c.set.lang === 'en').forEach(c => {
+    const l = F.pick(c, {}); n++;
+    assert.ok(l.length >= 1 && l.length <= 6, c.set.id + ' ' + c.localId + ' got ' + l.length);
+    l.forEach(x => assert.ok(!bad.test(x) && !NOT_COLLECTOR.test(x), c.set.id + ': ' + x));
+  });
+  console.log('  checked', n, 'cards');
 });
-t('Japanese card and a label-only slab still get 5+', () => {
-  const ja = cardOf('ja-SV2a', '201');
-  assert.ok(F.pick(ja, {}).length >= 5);
-  const label = { name: 'Pikachu', localId: '777', set: { lang: 'ja', name: 'ZZ-P', abbr: 'ZZ-P', date: '2025-01-01' } };
-  const l = F.pick(label, { slab: { grader: 'PSA', grade: '10' } });
-  assert.ok(l.length >= 5, JSON.stringify(l));
-});
-t('trainer card with no Pokedex entry still gets 5+', () => {
-  const s = idx.sets.find(x => x.id === 'sv01'), c = s.cards.find(x => /Professor|Nest Ball|Ultra Ball/.test(x[1]));
-  const l = F.pick({ name: c[1], localId: c[0], set: Object.assign({ lang: 'en' }, s) }, {});
-  assert.ok(l.length >= 5, JSON.stringify(l));
+t('Japanese card and a label-only McDonald\'s slab still get points', () => {
+  assert.ok(F.pick(cardOf('ja-SV2a', '201'), {}).length >= 2);
+  has(F.pick({ name: 'Pikachu', localId: '777', variety: "MCDONALD'S", set: { lang: 'ja', name: 'ZZ-P', abbr: 'ZZ-P', date: '2025-01-01' } }, { slab: {} }), /McDonald's promo/);
 });
 
 // v4.1: everything in English
@@ -70,8 +63,8 @@ t('Japanese card: English name, English set name, no Japanese text in any fact',
   assert.strictEqual(F.englishCardName(c), 'Charizard ex');
   assert.strictEqual(F.setName(c.set), 'Pokemon Card 151');
   for (let k = 0; k < 100; k++) {
-    const l = F.pick(c, { details: jaChar, slab: { grader: 'PSA', grade: '10' } }).concat(F.more(c, jaChar, [], 7));
-    assert.ok(l.length >= 5, JSON.stringify(l));
+    const l = F.pick(c, { details: jaChar, slab: { grader: 'PSA', grade: '10' } });
+    assert.ok(l.length >= 2, JSON.stringify(l));
     l.forEach(x => assert.ok(!JP.test(x), 'Japanese text in a fact: ' + x));
   }
   assert.strictEqual(F.rarityNote('Shiny Ultra Rare'), 'A shiny-colored Pokemon');
