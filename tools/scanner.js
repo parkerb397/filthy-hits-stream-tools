@@ -141,6 +141,10 @@
   function langClue(nameText, numText) {
     if (S.lang) return;
     var code = CardCore.parseSetCode(numText), ix = CardCore.index();
+    // A printed total ("/198") that only the English printing has settles it, even if the card number was misread.
+    var total = String(numText || '').match(/\/\s*(\d{2,3})(?!\d)/), group = (S.lastArt && S.lastArt.group) || [];
+    var has = function (lang) { return group.some(function (c) { return c.set.lang === lang && Number(c.set.off) === Number(total[1]); }); };
+    if (total && has('en') && !has('ja')) { S.lang = 'en'; return; }
     // v3.8 fix: codes are read upper-case ("SV2A") but stored as printed ("SV2a"); compare case-free.
     if (code && ix.sets.some(function (s) { return s.lang === 'ja' && String(s.abbr || '').toUpperCase() === code; })) { S.lang = 'ja'; return; }
     // v3.9: "PAL EN" only counts with a gap before EN AND a real English set code (the word "BEEN" in OCR noise
@@ -268,7 +272,8 @@
     if (!fresh) return;
     var known = certMap()[hit.cert], c = known && byId(known);
     if (c) { S.lockThumb = S.lastThumbSafe(); S.movedOn = false; render(c, { slab: S.slabInfo }, 'sure'); status('Got it', 'locked'); return; }
-    if (S.shownId && S.phase === 'slab') { rememberCert(hit.cert, S.shownId); render(byId(S.shownId), { slab: S.slabInfo }, 'sure'); }
+    var cur = S.lockedGen === S.gen && S.shownId && byId(S.shownId);
+    if (cur && S.phase === 'slab') { rememberCert(hit.cert, S.shownId); render(cur, { slab: S.slabInfo }, 'sure'); }
     psaLookup(hit);
   }
   // v3.7: cert number read from the PRINTED label (second route when the barcode/QR can't be read).
@@ -301,7 +306,7 @@
       if (P.CardGrade) S.slabInfo.grade = String(P.CardGrade).replace(/^[A-Z\s-]*?(\d+(\.\d)?)$/, '$1');
       S.slabInfo.gradeLabel = P.GradeDescription || S.slabInfo.gradeLabel;
       if (P.TotalPopulation != null) S.slabInfo.pop = { at: P.TotalPopulation, higher: P.PopulationHigher };
-      var c = S.shownId ? byId(S.shownId) : psaToCard(P);
+      var c = (S.lockedGen === S.gen && S.shownId && byId(S.shownId)) || psaToCard(P);
       if (!c) return;
       rememberCert(hit.cert, CardCore.cardId(c));
       S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
@@ -340,7 +345,7 @@
     var waitIdle = function (f) { if (S.busy) setTimeout(function () { waitIdle(f); }, 30); else f(); };
     waitIdle(function () {
       S.busy = true;
-      newObject(); S.lockThumb = null; S.shownId = null;
+      newObject(); S.lockThumb = null; S.shownId = null; S.rejected = null;
       var best = null, votes = {}, n = 0, code = null;
       var r0 = cardRect(), o0 = r0 && detect(r0);
       var codeP = r0 ? barcodeLook(r0, o0, true).then(function (h) { code = h; }) : Promise.resolve();
@@ -404,7 +409,7 @@
       var s = document.createElement('script');
       s.src = src;
       s.onload = function () { res(); };
-      s.onerror = function () { delete scripts[src]; rej(new Error('Could not load the card reader. Check the Wi-Fi.')); };
+      s.onerror = function () { delete scripts[src]; s.remove(); rej(new Error('Could not load the card reader. Check the Wi-Fi.')); };
       document.head.appendChild(s);
     });
     return scripts[src];
@@ -833,6 +838,7 @@
     S.busy = true;
     var t0 = Date.now(), r, th, gen;
     return (S.stream ? Promise.resolve(true) : startCamera()).then(function (ok) {
+      S.camFailed = !ok;
       if (!ok) throw new Error('Camera is off. Tap the camera to turn it on.');
       return Promise.all([FH.cardIndex, artP.catch(function () { return null; })]);
     }).then(function () {
@@ -843,11 +849,14 @@
       if (!r || !$('cam').videoWidth) throw new Error('Camera is starting');
       th = thumb(r);
       // keep reading a slab label for its grade, and (v3.7) for its cert number until two frames agree
-      var stillSlabReading = S.phase === 'slab' && ((!S.shownSlab && S.slabTries < 14) || (!S.certOk && S.slabTries < 20));
+      var stillSlabReading = S.phase === 'slab' && ((!S.shownGrade && S.slabTries < 14) || (!S.certOk && S.slabTries < 20));
       // v3.8: a card shown from a same-art English/Japanese pair keeps reading its printing (~8 reads) to confirm the language
       var stillLangReading = S.langPending && !S.lang && (S.langReads || 0) < 8;
-      if (!manual && S.shownId && diff(th, S.lockThumb) < 9 && !stillSlabReading && !stillLangReading) return 'same';      // same card still there
-      if (!manual && flatness(th) < 7) { newObject(); S.prevThumb = th; if (!S.shownId) status(READY); return 'empty'; }
+      var stillSetReading = S.shownGroup && (S.langReads || 0) < 8;          // same art in several sets: the number settles it
+      if (!manual && S.shownId && diff(th, S.lockThumb) < 9 && !stillSlabReading && !stillLangReading && !stillSetReading) { FH.lastCardAt = Date.now(); return 'same'; }      // same card still there
+      // Many misses on an unmoving picture = nothing readable there: the loop slows down to save battery.
+      S.misses = S.lockedGen !== S.gen && S.prevThumb && diff(th, S.prevThumb) < 4 ? (S.misses || 0) + 1 : 0;
+      if (!manual && flatness(th) < 7) { S.rejected = null; newObject(); S.prevThumb = th; if (!S.shownId) status(READY); return 'empty'; }
       if (diff(th, S.prevThumb) > 16) newObject();                                   // quick swap to another card
       else if (S.shownId && S.lockThumb && !S.movedOn && diff(th, S.lockThumb) >= 9) { newObject(); S.movedOn = true; } // locked card moved away (v3.7: only if it really changed, so a slab keeps its label reads)
       S.prevThumb = th;
@@ -876,11 +885,13 @@
         // never on an empty frame; needing 3 agreeing reads keeps a one-off wrong match off the screen.
         if ((art.conf === 'sure' && (art.instant || S.artAgree.n >= 2)) || (art.conf === 'likely' && S.artAgree.n >= 3)) {
           var pick = pickFromGroup(art);
+          if (pick && CardCore.cardId(pick.card) === S.rejected) pick = null;
         }
         if (pick) {
           var sameShown = CardCore.cardId(pick.card) === S.shownId;
           // Language twin already on screen and the card hasn't said otherwise: keep it, don't flicker.
           var twinShown = !sameShown && pick.langUnsure && S.shownId && art.group.some(function (c) { return CardCore.cardId(c) === S.shownId; });
+          if (sameShown || twinShown) { S.lockThumb = th; S.movedOn = false; S.lockedGen = S.gen; }
           if ((!sameShown && !twinShown) || ph === 'slab') {
             if (!sameShown && !twinShown) {
               S.lockThumb = th; S.movedOn = false;
@@ -943,10 +954,16 @@
         if (la && res.best && res.confidence !== 'weak' && la.d <= ArtHash.LOCK.likely &&
             la.ranked.slice(0, 5).some(function (x) { return x.card === res.best; })) res.confidence = 'sure';
         decide(res, manual, th, ph);
+        // The grade can arrive after the card is already on screen: repaint it with the grade.
+        if (ph === 'slab' && S.slabInfo.grade && !S.shownGrade && S.lockedGen === gen) {
+          var shown = S.shownId && byId(S.shownId);
+          if (shown) render(shown, { slab: S.slabInfo, ranked: S.lastArt && S.lastArt.ranked }, 'sure');
+        }
         diag();
         return res;
       });
     }).catch(function (e) {
+      if (!S.stream) S.camFailed = true;
       status(e.message || 'Something went wrong. Try again.');
     }).then(function (x) {
       S.busy = false;
@@ -962,6 +979,7 @@
     // Text picked the other-language twin of what's on screen, with no language clue: keep what's shown.
     if (c && S.shownId && id !== S.shownId && !S.lang && S.lastArt && S.lastArt.group.indexOf(c) >= 0 &&
         S.lastArt.group.some(function (g) { return CardCore.cardId(g) === S.shownId && g.set.lang !== c.set.lang; })) return;
+    if (id && id === S.rejected) return;
     // Count how many reads (of this kind: raw or slab) agreed on the same best card.
     var A = (S.agreeBy || (S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } }))[ph || 'card'];
     if (c && res.confidence !== 'weak') { if (A.id === id) A.n++; else { A.id = id; A.n = 1; } }
@@ -996,7 +1014,7 @@
   }
   function renderLabel(L) {
     var slab = S.slabInfo;
-    S.shownId = 'label:' + L.key; S.shownLabel = L.key; S.lockedGen = S.gen; S.shownSlab = true; S.shownGroup = false;
+    S.shownId = 'label:' + L.key; S.shownLabel = L.key; S.lockedGen = S.gen; S.shownSlab = true; S.shownGroup = false; S.shownGrade = !!slab.grade; FH.lastCardAt = Date.now();
     var name = L.name.toLowerCase().replace(/(^|[\s\-'])([a-z])/g, function (m, a, c) { return a + c.toUpperCase(); });
     var pseudo = { name: name, localId: L.number, set: { lang: L.lang || 'en', name: L.set || '', abbr: L.set || '', date: L.year ? L.year + '-01-01' : '' } };
     var html = '<div class="ci-top"><div class="who"><div class="eyebrow">' + (L.lang === 'ja' ? 'Japanese card' : 'Graded card') +
@@ -1112,10 +1130,13 @@
     var id = CardCore.cardId(c);
     S.shownId = id;
     S.lockedGen = S.gen;
+    S.rejected = null;
+    FH.lastCardAt = Date.now();
     var group = opts && opts.group;
     S.shownGroup = !!(group && group.length > 1);
     var slab = res && res.slab;
     S.shownSlab = !!(slab && (slab.grade || slab.cert));
+    S.shownGrade = !!(slab && slab.grade);
     if (slab && slab.cert && confidence === 'sure') rememberCert(slab.cert, id);
     var img = CardCore.indexImage(c, 'low');
     var badges = '';
@@ -1242,8 +1263,10 @@
         var c = byId(b.getAttribute('data-id'));
         if (!c) return;
         S.lang = c.set.lang;                         // the person said which language: stick with it for this card
+        var wrong = S.shownId;
         render(c, { slab: S.shownSlab ? S.slabInfo : null }, 'sure');
-        S.lockThumb = S.lastThumbSafe();
+        S.rejected = wrong !== S.shownId ? wrong : null;
+        S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
         status('Got it', 'locked');
       };
     });
@@ -1252,8 +1275,10 @@
         var c = byId(b.getAttribute('data-id'));
         if (!c) return;
         FH.closeSheet();
+        var wrong = S.shownId;
         render(c, null, 'sure');
-        S.lockThumb = S.lastThumbSafe();
+        S.rejected = wrong !== S.shownId ? wrong : null;
+        S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
         status('Got it', 'locked');
       };
     });
@@ -1299,7 +1324,7 @@
           if (!name && !num) { $('tName').focus(); return; }
           FH.cardIndex.then(function () {
             var list = CardCore.typedSearch(name, num);
-            if (list.length === 1) { FH.closeSheet(); render(list[0], null, 'sure'); status('Got it', 'locked'); return; }
+            if (list.length === 1) { FH.closeSheet(); var wrong = S.shownId; render(list[0], null, 'sure'); S.rejected = wrong !== S.shownId ? wrong : null; S.lockThumb = S.lastThumbSafe(); S.movedOn = false; status('Got it', 'locked'); return; }
             if (!list.length) { $('tOut').innerHTML = '<p class="fine">Nothing found. Check the spelling.</p>'; return; }
             $('tOut').innerHTML = '<div class="choices">' + tiles(list.slice(0, 24)) + '</div>';
             bindAlts(root);
@@ -1316,7 +1341,7 @@
     if (!S.active) return;
     S.timer = setTimeout(function () {
       if (S.active && !document.hidden && $('sheet').hidden) scanOnce(false).then(loop); else loop();
-    }, S.shownId && S.lockThumb ? 300 : 60);
+    }, !S.stream && S.camFailed ? 4000 : S.shownId && S.lockThumb ? 300 : S.misses > 25 ? 600 : 60);
   }
 
   FH.registerTool({

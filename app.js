@@ -5,7 +5,7 @@
  */
 (function () {
   'use strict';
-  var VERSION = '4.1.0';   // keep in sync with version.json and sw.js
+  var VERSION = '4.2.0';   // keep in sync with version.json and sw.js
   var tools = [];
   var current = null;
   var settingsKey = 'fh.settings.v1';
@@ -101,12 +101,18 @@
   // but never with a pop-up open.
   function watchForUpdates() {
     if (location.protocol !== 'https:' && !/[?&]updcheck/.test(location.search)) return;
+    var retry = null;
     var check = function () {
       fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
         .then(function (v) {
           if (!v || !v.version || v.version === VERSION) return;
-          var busy = !$('sheet').hidden;
-          if (busy) { setTimeout(check, 15000); return; }
+          // Never mid-auction: wait until no card has been on screen for 3 minutes.
+          var busy = !$('sheet').hidden || Date.now() - (FH.lastCardAt || 0) < 3 * 60 * 1000;
+          if (busy) { clearTimeout(retry); retry = setTimeout(check, 30000); return; }
+          // One try per version every 10 minutes, so a half-published update can't loop.
+          var last = (sessionStorage.getItem('fh.upd') || '').split('|');
+          if (last[0] === v.version && Date.now() - Number(last[1]) < 10 * 60 * 1000) return;
+          sessionStorage.setItem('fh.upd', v.version + '|' + Date.now());
           location.reload();
         }).catch(function () {});
     };

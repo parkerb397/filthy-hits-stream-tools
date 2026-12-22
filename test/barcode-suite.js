@@ -127,9 +127,14 @@
           check('McDonald\'s Pikachu slab -> Pikachu 020/M-P JP, PSA 10, cert 134328464', r.ok,
             r.ms + 'ms shown=' + S.shownId + ' grade=' + S.slabInfo.grade + ' cert=' + S.slabInfo.cert + ' label=' + JSON.stringify((S.last || {}).nameText || ''));
           check('McDonald\'s Pikachu slab: no wrong card shown at any point', wrong.length === 0, 'seen ' + Object.keys(seen).join(', '));
-          var card = document.getElementById('cardInfo').textContent;
-          check('Pikachu slab view shows English name, POP section and 2-3 facts', /Pikachu \(English name\)/.test(card) && !!document.querySelector('#cardInfo .pop-link') &&
-            document.querySelectorAll('#ciFacts div').length >= 2 && !document.querySelector('#cardInfo .links'), card.slice(0, 200));
+          return until(function () {
+            var a = document.getElementById('ciArtist'), b = document.getElementById('ciRarity');
+            return a && b && a.textContent !== 'Loading' && b.textContent !== 'Loading';
+          }, 15000).then(function (d) {
+            var card = document.getElementById('cardInfo').textContent;
+            check('Pikachu slab view: English only, Pop link, 5+ facts, artist and rarity filled', d.ok && !/[\u3040-\u30ff\u4e00-\u9fff]/.test(card) && !!document.querySelector('#cardInfo .pop-link') &&
+              document.querySelectorAll('#ciFacts li').length >= 5 && !document.querySelector('#cardInfo .links'), card.slice(0, 260));
+          });
         });
       },
       function () {   // 4) Tap the camera: a careful scan of a raw card

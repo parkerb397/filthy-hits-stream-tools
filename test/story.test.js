@@ -3,7 +3,7 @@ const fs = require('fs'), path = require('path'), assert = require('assert');
 const SP = require('../lib/selling-points.js');
 const idx = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'cards.json'), 'utf8'));
 const cards = [], byId = {};
-idx.sets.forEach(s => s.cards.forEach(c => { const o = { localId: c[0], name: c[1], set: { id: s.id, name: s.name, off: s.off, tot: s.tot, date: s.date, serie: s.serie } }; cards.push(o); byId[s.id + '-' + c[0]] = o; }));
+idx.sets.forEach(s => s.cards.forEach(c => { const o = { localId: c[0], name: c[1], set: { id: s.id, name: s.name, off: s.off, tot: s.tot, date: s.date, serie: s.serie, lang: s.lang } }; cards.push(o); byId[s.id + '-' + c[0]] = o; }));
 const j = u => fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
 
 (async () => {
@@ -21,6 +21,7 @@ const j = u => fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.statu
     assert(s.facts.some(f => f[0] === 'Set'), 'set');
     assert(s.artist && s.artist.lines.length, 'artist record');
     assert(s.fun.length >= 3, 'fun facts');
+    assert(!s.fun.some(f => /[\u3040-\u30ff\u4e00-\u9fff]/.test(f.text)), 'no Japanese text in facts');
   }
   console.log('\nstory checks passed');
 })().catch(e => { console.error(e); process.exit(1); });
