@@ -96,7 +96,8 @@
     });
     if (art.langGap !== null && art.langGap !== undefined) {
       var L = langOf(art, m);
-      if (!L) return { card: art.card, settled: false, langUnsure: true };
+      // v4.3: nothing proves Japanese -> show the English printing (these are US streams).
+      if (!L) return { card: (art.card.set.lang === 'ja' && twinIn(art.card, 'en', art.group)) || art.card, settled: false, langUnsure: true };
       var mine = art.group.filter(function (c) { return c.set.lang === L; });
       if (best && best.card.set.lang === L) return { card: best.card, settled: true };
       return { card: mine[0], settled: mine.length < 2, group: mine };
@@ -126,6 +127,7 @@
     var la = S.lastArt;
     if (!card || !la || la.langGap === null || la.langGap === undefined || la.group.indexOf(card) < 0) return null;
     var L = langOf(la, S.ev.card.m);
+    if (!L && card.set.lang === 'ja') L = 'en';            // v4.3: unproven Japanese falls back to the English twin
     if (!L || card.set.lang === L) return null;
     return twinIn(card, L, la.group);
   }
@@ -146,14 +148,19 @@
     var has = function (lang) { return group.some(function (c) { return c.set.lang === lang && Number(c.set.off) === Number(total[1]); }); };
     if (total && has('en') && !has('ja')) { S.lang = 'en'; return; }
     // v3.8 fix: codes are read upper-case ("SV2A") but stored as printed ("SV2a"); compare case-free.
-    if (code && ix.sets.some(function (s) { return s.lang === 'ja' && String(s.abbr || '').toUpperCase() === code; })) { S.lang = 'ja'; return; }
+    // v4.3: short codes ("S8", "M2") show up in OCR noise, so they only count when the picture also points at that set.
+    var jaCode = function (s) { return s.lang === 'ja' && String(s.abbr || '').toUpperCase() === code; };
+    if (code && !new RegExp(code + '\\s*/', 'i').test(String(numText || '')) && group.some(function (c) { return jaCode(c.set); })) { S.lang = 'ja'; return; }
     // v3.9: "PAL EN" only counts with a gap before EN AND a real English set code (the word "BEEN" in OCR noise
     // used to flip a Japanese Charizard ex to English).
     var enm = String(numText || '').toUpperCase().match(/\b([A-Z]{2,4})[\s•·.]+EN\b/);
     if (enm && ix.sets.some(function (s) { return s.lang !== 'ja' && String(s.abbr || '').toUpperCase().split(':')[0] === enm[1]; })) { S.lang = 'en'; return; }
     // v3.8: Japanese cards print the rarity as letters right after the number ("065/165 RR", "201/165 SAR");
     // English cards use a symbol there. Only used to choose between two printings of the same picture.
-    if (/\d{2,3}\s*\/\s*\d{2,3}\s*[|l1]?\s*(SAR|CHR|CSR|RRR|RR|AR|SR|UR|HR)/.test(String(numText || '').toUpperCase())) { S.lang = 'ja'; return; }
+    // v4.3: English rarity symbols can misread as these letters, so it takes two separate reads.
+    if (/\d{2,3}\s*\/\s*\d{2,3}\s*[|l1]?\s*(SAR|CHR|CSR|RRR|RR|AR|SR|UR|HR)\b/.test(String(numText || '').toUpperCase())) {
+      if (++S.jaRarity >= 2) { S.lang = 'ja'; return; }
+    }
     var la = S.lastArt, words = CardCore.letters(nameText || '');
     if (la && words.length >= 4 && la.group.some(function (c) { return c.set.lang === 'en' && CardCore.nameSim(c.key, words) >= 0.8; })) S.lang = 'en';
   }
@@ -267,14 +274,18 @@
     S.certDone = hit.cert;
     S.slabHint = true;
     S.certOk = true;
+    // v4.3: only real evidence shows a card as graded: a barcode/QR cert, a cert this phone already knows,
+    // a grader's name on the label, or PSA confirming the number. Digits read off a card are not enough.
+    if (!hit.ocr && (hit.grader || /^\d{8,10}$/.test(hit.cert))) S.slabProof = true;
     S.slabInfo.cert = hit.cert;
     if (hit.grader) S.slabInfo.grader = hit.grader;
     if (!fresh) return;
     var known = certMap()[hit.cert], c = known && byId(known);
-    if (c) { S.lockThumb = S.lastThumbSafe(); S.movedOn = false; render(c, { slab: S.slabInfo }, 'sure'); status('Got it', 'locked'); return; }
+    if (c && (!hit.ocr || graded())) { S.slabProof = true; S.lockThumb = S.lastThumbSafe(); S.movedOn = false; render(c, { slab: S.slabInfo }, 'sure'); status('Got it', 'locked'); return; }
     var cur = S.lockedGen === S.gen && S.shownId && byId(S.shownId);
-    if (cur && S.phase === 'slab') { rememberCert(hit.cert, S.shownId); render(cur, { slab: S.slabInfo }, 'sure'); }
-    psaLookup(hit);
+    if (cur && graded()) { rememberCert(hit.cert, S.shownId); render(cur, { slab: S.slabInfo }, 'sure'); }
+    else if (!cur && graded()) repaintLabel();
+    if (!hit.ocr || graded()) psaLookup(hit);      // digits read off a raw card are never looked up
   }
   // v3.7: cert number read from the PRINTED label (second route when the barcode/QR can't be read).
   // A cert only counts once two separate frames read the exact same number, so one bad read can
@@ -302,18 +313,20 @@
     p.then(function (j) {
       var P = j && j.PSACert;
       if (!P || gen !== S.gen) return;
+      S.slabProof = true;
       S.slabInfo.grader = 'PSA';
       if (P.CardGrade) S.slabInfo.grade = String(P.CardGrade).replace(/^[A-Z\s-]*?(\d+(\.\d)?)$/, '$1');
       S.slabInfo.gradeLabel = P.GradeDescription || S.slabInfo.gradeLabel;
       if (P.TotalPopulation != null) S.slabInfo.pop = { at: P.TotalPopulation, higher: P.PopulationHigher };
       var c = (S.lockedGen === S.gen && S.shownId && byId(S.shownId)) || psaToCard(P);
-      if (!c) return;
+      if (!c) { repaintLabel(); return; }
       rememberCert(hit.cert, CardCore.cardId(c));
       S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
       render(c, { slab: S.slabInfo }, 'sure');
       status('Got it', 'locked');
     }).catch(function () { delete psaMemo[hit.cert]; });
   }
+  function repaintLabel() { if (S.lockedGen === S.gen && S.lastLabel && /^label:/.test(S.shownId || '')) renderLabel(S.lastLabel); }
   // PSA label words ("CHARIZARD-HOLO", "POKEMON BASE SET", "4") back to a card in the index.
   function psaToCard(P) {
     var name = String(P.Subject || '').replace(/^(FA|SR|HR|UR|SIR|IR)\//i, '').replace(/-(HOLO|REV\.?\s*HOLO|REVERSE\s*HOLO|1ST\s*EDITION|SHADOWLESS).*$/i, '').trim();
@@ -364,6 +377,7 @@
             S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
             S.lastArt = win;
             render(pick.card, { ranked: win.ranked, slab: S.slabHint ? S.slabInfo : null }, 'sure', { group: pick.settled || pick.langUnsure ? null : (pick.group || win.group) });
+            S.langPending = !!pick.langUnsure;
             status('Got it', 'locked');
           } else if (best) {
             status('Tap the right card below', 'reading');
@@ -822,11 +836,13 @@
     S.alt = S.alt === 'card' ? 'slab' : 'card';
     return S.alt;
   }
-  var SLAB_WORDS = /\b(PSA|CGC|TAG|BGS|BECKETT|SGC|GEM\s*M|PRISTINE|NM-MT|MINT\s*\d|CERT)/i;
+  var SLAB_WORDS = /\b(PSA\b|CGC\b|TAG\b(?![\s-]*TEA)|BGS\b|BECKETT\b|SGC\b|GEM\s*(MT|MINT)\b|NM-MT|CERT\b)/i;
+  // v4.3: is what's in front of the camera proven to be a graded slab?
+  function graded() { return !!(S.slabProof || S.slabInfo.grader); }
 
   function newObject() {
     S.ev.card.reset(); S.ev.slab.reset();
-    S.slabHint = false; S.slabInfo = {}; S.prevId = null; S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } };
+    S.slabHint = false; S.slabProof = false; S.jaRarity = 0; S.graderReads = 0; S.kanaReads = 0; S.lastLabel = null; S.slabInfo = {}; S.prevId = null; S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } };
     S.artAgree = { id: null, n: 0 }; S.slabTries = 0; S.lastArt = null;
     S.certOk = false; S.certDone = null; S.certVotes = {}; S.certFrom = null; S.labelVotes = {};
     S.lang = null; S.langReads = 0; S.langPending = false;
@@ -849,7 +865,7 @@
       if (!r || !$('cam').videoWidth) throw new Error('Camera is starting');
       th = thumb(r);
       // keep reading a slab label for its grade, and (v3.7) for its cert number until two frames agree
-      var stillSlabReading = S.phase === 'slab' && ((!S.shownGrade && S.slabTries < 14) || (!S.certOk && S.slabTries < 20));
+      var stillSlabReading = S.phase === 'slab' && ((!graded() && S.slabTries < 14) || (!S.certOk && S.slabTries < 20));
       // v3.8: a card shown from a same-art English/Japanese pair keeps reading its printing (~8 reads) to confirm the language
       var stillLangReading = S.langPending && !S.lang && (S.langReads || 0) < 8;
       var stillSetReading = S.shownGroup && (S.langReads || 0) < 8;          // same art in several sets: the number settles it
@@ -869,7 +885,7 @@
       S.phase = ph;
       // Slab barcode: looked for in the background on slab-looking frames (and now and then on others).
       S.looks = (S.looks || 0) + 1;
-      if (!S.certOk && (ph === 'slab' || S.slabHint || S.looks % 3 === 0)) barcodeLook(r, o && o.aspect < 0.7 ? o : null, false);
+      if (!(S.certOk && graded()) && (ph === 'slab' || S.slabHint || S.looks % 3 === 0)) barcodeLook(r, o && o.aspect < 0.7 ? o : null, false);
       if (ph === 'slab' && S.shownId) S.slabTries++;
       // 1) artwork (~50 ms). A clear match locks right away; no text reading needed.
       //    It searches the whole frame, so the card can be smaller, off-centre or tilted.
@@ -934,8 +950,10 @@
         }
         if (ph === 'slab') {
           if (one.slab && (one.slab.grader || one.slab.grade || one.slab.cert)) S.slabHint = true;
-          ['grader', 'grade', 'gradeLabel', 'labelName', 'year'].concat(S.certOk ? [] : ['cert']).forEach(function (k) { if (one.slab && one.slab[k]) S.slabInfo[k] = one.slab[k]; });
+          ['grade', 'gradeLabel', 'labelName', 'year'].concat(S.certOk ? [] : ['cert']).forEach(function (k) { if (one.slab && one.slab[k]) S.slabInfo[k] = one.slab[k]; });
           if (one.slab && one.slab.lang === 'ja' && S.slabHint) S.lang = 'ja';     // v3.9: PSA writes "JP" on Japanese cards
+          // v4.3: a grader's name has to be read on two frames before it counts as proof.
+          if (one.slab && one.slab.grader && ++S.graderReads >= 2) S.slabInfo.grader = one.slab.grader;
           // Cert from the printed label: the digits-only read first, the full label read as a second vote.
           certVote([txt[3], one.slab && one.slab.cert]);
           labelVote(one, th);
@@ -955,7 +973,7 @@
             la.ranked.slice(0, 5).some(function (x) { return x.card === res.best; })) res.confidence = 'sure';
         decide(res, manual, th, ph);
         // The grade can arrive after the card is already on screen: repaint it with the grade.
-        if (ph === 'slab' && S.slabInfo.grade && !S.shownGrade && S.lockedGen === gen) {
+        if (ph === 'slab' && graded() && !S.shownSlab && S.lockedGen === gen) {
           var shown = S.shownId && byId(S.shownId);
           if (shown) render(shown, { slab: S.slabInfo, ranked: S.lastArt && S.lastArt.ranked }, 'sure');
         }
@@ -987,7 +1005,7 @@
       S.lockThumb = th;
       S.movedOn = false;
       status('Got it', 'locked');
-      if (id !== S.shownId || S.shownGroup || (res.slab && (res.slab.grade || res.slab.cert) && !S.shownSlab)) render(c, res, 'sure');
+      if (id !== S.shownId || S.shownGroup || (res.slab && graded() && !S.shownSlab)) render(c, res, 'sure');
       return;
     }
     // Not certain: never guess on screen. Keep the last card up, keep scanning, same calm message.
@@ -997,7 +1015,7 @@
   // artwork showed) is shown as the label itself once two frames read the same thing. Never a substitute card.
   function labelVote(one, th) {
     var L = one.labelOnly;
-    if (!L || !S.slabHint) return;
+    if (!L || !S.slabHint || !graded()) return;
     var v = S.labelVotes || (S.labelVotes = {});
     v[L.key] = (v[L.key] || 0) + 1;
     if (v[L.key] < 2) return;
@@ -1014,13 +1032,14 @@
   }
   function renderLabel(L) {
     var slab = S.slabInfo;
-    S.shownId = 'label:' + L.key; S.shownLabel = L.key; S.lockedGen = S.gen; S.shownSlab = true; S.shownGroup = false; S.shownGrade = !!slab.grade; FH.lastCardAt = Date.now();
+    S.lastLabel = L; S.shownId = 'label:' + L.key; S.shownLabel = L.key; S.lockedGen = S.gen; S.shownSlab = true; S.shownGroup = false; FH.lastCardAt = Date.now();
     var name = L.name.toLowerCase().replace(/(^|[\s\-'])([a-z])/g, function (m, a, c) { return a + c.toUpperCase(); });
     var pseudo = { name: name, localId: L.number, set: { lang: L.lang || 'en', name: L.set || '', abbr: L.set || '', date: L.year ? L.year + '-01-01' : '' } };
     var html = '<div class="ci-top"><div class="who"><div class="eyebrow">' + (L.lang === 'ja' ? 'Japanese card' : 'Graded card') +
       '</div><h2>' + esc(name) + '</h2>' +
       (L.variety ? '<div class="en-name">' + esc(L.variety.toLowerCase()) + '</div>' : '') +
-      '<div class="badges"><span class="badge maybe">Read from the label</span></div></div></div>' +
+      '<div class="badges">' + (slab.cert ? '<span class="badge">Cert ' + esc(slab.cert) + '</span>' : '') +
+      '<span class="badge maybe">Read from the label</span></div></div></div>' +
       infoHtml(pseudo, { label: true }) + popHtml(slab) + factsHtml(pseudo, slab, null);
     var box = $('cardInfo');
     box.innerHTML = html; box.scrollTop = 0;
@@ -1055,22 +1074,20 @@
   function infoOffline() {
     ['ciArtist', 'ciRarity'].forEach(function (k) { var el = $(k); if (el && el.textContent === 'Loading') el.textContent = 'Needs Wi-Fi'; });
   }
-  // v3.9 POP section: only for slabs. PSA's population needs their login/API, so without a saved PSA token this
-  // shows grade + cert and a one-tap link to PSA's own cert page, where the pop is listed.
+  // v4.3 POP count: only for slabs, and only when PSA returns one (needs the free PSA token in Settings).
+  // No grade (the slab already shows it) and no link.
   function popHtml(slab) {
-    if (!slab || !(slab.grade || slab.cert)) return '';
-    var g = (slab.grader || 'Graded') + (slab.grade ? ' ' + slab.grade : '');
-    var link = CardCore.lookupLinks({ name: '', localId: '', set: { name: '' } }, slab).cert;
-    var pop = slab.pop ? '<div><span>Pop at ' + esc(slab.grade || 'grade') + '</span><b>' + esc(slab.pop.at) + '</b></div>' +
-      (slab.pop.higher != null ? '<div><span>Higher</span><b>' + esc(slab.pop.higher) + '</b></div>' : '') : '';
+    if (!slab || !slab.pop) return '';
     return '<div class="pop"><div class="eyebrow">Pop</div><div class="facts">' +
-      '<div><span>Grade</span><b>' + esc(g) + '</b></div>' + (slab.cert ? '<div><span>Cert</span><b>' + esc(slab.cert) + '</b></div>' : '') + pop +
-      '</div>' + (link ? '<a class="pop-link" href="' + esc(link) + '" target="_blank" rel="noopener">Pop report</a>' : '') + '</div>';
+      '<div><span>Same grade</span><b>' + esc(slab.pop.at) + '</b></div>' +
+      (slab.pop.higher != null ? '<div><span>Graded higher</span><b>' + esc(slab.pop.higher) + '</b></div>' : '') +
+      '</div></div>';
   }
   // v4.0: 5-7 short facts per card. The first 5 are local (instant, offline); when the card's details load,
   // addDetailFacts() appends card-specific ones (attacks, HP, artist, rarity...) up to 7. Lines never reshuffle.
   function factsHtml(c, slab, details, n) {
     if (!window.FunFacts || !FunFacts.loaded()) return '<div class="quick-facts" id="ciFacts"></div>';
+    if (!FunFacts.hasIndex() && CardCore.index()) FunFacts.loadIndex(CardCore.index().cards);   // print-history facts
     var list = FunFacts.pick(c, { slab: slab, details: details, n: n });
     return '<div class="quick-facts" id="ciFacts"><div class="eyebrow">Random facts</div><ol>' +
       list.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol></div>';
@@ -1105,7 +1122,7 @@
     jaWorker().then(function (w) { return read(w, c); }).then(function (t) {
       var kana = (String(t || '').match(/[\u3040-\u30ff\u4e00-\u9fff]/g) || []).length;
       S.jaKana = kana;
-      if (gen === S.gen && !S.lang && kana >= 3) { S.lang = 'ja'; langFix(); }
+      if (gen === S.gen && !S.lang && kana >= 3 && (++S.kanaReads >= 2 || kana >= 8)) { S.lang = 'ja'; langFix(); }
     }).catch(function () {}).then(function () { S.jaBusy = false; });
   }
   // v3.8: a language clue arrived after the card was shown -> switch to the right printing by itself.
@@ -1134,15 +1151,12 @@
     FH.lastCardAt = Date.now();
     var group = opts && opts.group;
     S.shownGroup = !!(group && group.length > 1);
-    var slab = res && res.slab;
-    S.shownSlab = !!(slab && (slab.grade || slab.cert));
-    S.shownGrade = !!(slab && slab.grade);
-    if (slab && slab.cert && confidence === 'sure') rememberCert(slab.cert, id);
+    var slab = res && res.slab && graded() ? res.slab : null;
+    S.shownSlab = !!slab;
+    if (slab && slab.cert && S.certOk && confidence === 'sure') rememberCert(slab.cert, id);
     var img = CardCore.indexImage(c, 'low');
     var badges = '';
-    if (slab && (slab.grader || slab.grade)) badges += '<span class="badge grade">' + esc((slab.grader || 'Graded') + (slab.grade ? ' ' + slab.grade : '')) + '</span>';
     if (slab && slab.cert) badges += '<span class="badge">Cert ' + esc(slab.cert) + '</span>';
-    if (slab && slab.pop) badges += '<span class="badge grade">Pop ' + esc(slab.pop.at) + (slab.pop.higher != null ? ' · ' + esc(slab.pop.higher) + ' higher' : '') + '</span>';
     if (S.shownGroup) badges += '<span class="badge maybe">Same art in ' + group.length + ' sets: check the set symbol</span>';
     // v3.8: same picture printed in the other language -> one-tap switch, and the English name for Japanese cards.
     var la = S.lastArt, pool = la && la.group && la.group.indexOf(c) >= 0 ? la.group : (S.twinPool && S.twinPool.indexOf(c) >= 0 ? S.twinPool : null);

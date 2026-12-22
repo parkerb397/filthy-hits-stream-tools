@@ -6,6 +6,11 @@ const idx = require('../data/cards.json');
 let pass = 0;
 const t = (name, fn) => { fn(); pass++; console.log('PASS', name); };
 const cardOf = (setId, local) => { const s = idx.sets.find(x => x.id === setId); const c = s.cards.find(x => x[0] === local); return { name: c[1], localId: c[0], set: Object.assign({ lang: s.id.startsWith('ja-') ? 'ja' : 'en' }, s, { cards: undefined }) }; };
+const allCards = [];
+idx.sets.forEach(s => { const set = Object.assign({ lang: s.id.startsWith('ja-') ? 'ja' : 'en' }, s, { cards: undefined }); s.cards.forEach(c => allCards.push({ localId: c[0], name: c[1], set })); });
+F.loadIndex(allCards);
+// Pokedex stats and game rules must never show up as facts.
+const NOT_COLLECTOR = /\bHP\b|Attacks:|Weak to|retreat|weighs|stands .* tall|Pokedex|dual type|pure .* type|Stage \d|evolve|Regulation|Graded by|grade \d/i;
 const charizard = { name: 'Charizard ex', illustrator: 'miki kudo', rarity: 'Special illustration rare', hp: 330, stage: 'Stage2', evolveFrom: 'Charmeleon',
   attacks: [{ name: 'Brave Wing', damage: '60+' }, { name: 'Explosive Vortex', damage: 330 }], weaknesses: [{ type: 'Water' }], retreat: 2, regulationMark: 'G' };
 
@@ -21,27 +26,33 @@ t('card-specific facts come before general trivia', () => {
   const l = F.pick(cardOf('sv03.5', '199'), { n: 5 });
   assert.ok(l.some(x => /Charizard is #6/.test(x)) || l.some(x => /Charizard/.test(x)), JSON.stringify(l));
 });
-t('with TCGdex details: attacks / HP / weakness show up (artist and rarity live in their own sections)', () => {
-  const l = F.pick(cardOf('sv03.5', '199'), { n: 7, details: charizard, rand: () => 0.3 });
-  assert.strictEqual(l.length, 7);
-  const det = F.detailLines(cardOf('sv03.5', '199'), charizard);
-  assert.ok(det.includes('Charizard ex has 330 HP') && det.includes('Attacks: Brave Wing (60+), Explosive Vortex (330)'), JSON.stringify(det));
-  assert.ok(det.includes('Weak to Water') && det.includes("It's a Stage 2 card"), JSON.stringify(det));
-  assert.ok(!det.some(x => /Illustrated by|Rare:/.test(x)), 'artist/rarity must not repeat in the facts: ' + JSON.stringify(det));
+t('collector facts only: no stats, game rules or grades, even with full details and a slab', () => {
+  const c = cardOf('sv03.5', '199');
+  for (let k = 0; k < 200; k++) {
+    const l = F.pick(c, { details: charizard, slab: { grader: 'PSA', grade: '10' } }).concat(F.more(c, charizard, [], 7));
+    l.forEach(x => assert.ok(!NOT_COLLECTOR.test(x), 'not a collector fact: ' + x));
+  }
+});
+t('print history and print variants', () => {
+  const all = F.pool(cardOf('base1', '4'), {});
+  assert.ok(all.history.some(x => /English Charizard cards/.test(x)), JSON.stringify(all.history));
+  assert.ok(all.history.some(x => /Base Set is where English Charizard cards began/.test(x)), JSON.stringify(all.history));
+  const det = F.detailLines(cardOf('base1', '4'), { illustrator: 'Mitsuhiro Arita', variants: { firstEdition: true, holo: true } });
+  assert.ok(det.some(x => /1st Edition/.test(x)) && det.some(x => /Only printed in holo/.test(x)) && det.some(x => /Arita/.test(x)), JSON.stringify(det));
 });
 t('more() tops up to 7 without repeating what is on screen', () => {
   const c = cardOf('sv03.5', '199'), have = F.pick(c, { n: 5 });
-  const add = F.more(c, charizard, have, 7);
+  const add = F.more(c, { variants: { reverse: true, wPromo: true } }, have, 7);
   assert.strictEqual(add.length, 2);
   add.forEach(x => assert.ok(have.indexOf(x) < 0));
-  assert.deepStrictEqual(F.more(c, charizard, have.concat(add), 7), []);
+  assert.deepStrictEqual(F.more(c, { variants: { reverse: true, wPromo: true } }, have.concat(add), 7), []);
 });
 t('Japanese card and a label-only slab still get 5+', () => {
   const ja = cardOf('ja-SV2a', '201');
   assert.ok(F.pick(ja, {}).length >= 5);
   const label = { name: 'Pikachu', localId: '777', set: { lang: 'ja', name: 'ZZ-P', abbr: 'ZZ-P', date: '2025-01-01' } };
   const l = F.pick(label, { slab: { grader: 'PSA', grade: '10' } });
-  assert.ok(l.length >= 5 && l.some(x => /PSA/.test(x)), JSON.stringify(l));
+  assert.ok(l.length >= 5, JSON.stringify(l));
 });
 t('trainer card with no Pokedex entry still gets 5+', () => {
   const s = idx.sets.find(x => x.id === 'sv01'), c = s.cards.find(x => /Professor|Nest Ball|Ultra Ball/.test(x[1]));
@@ -63,11 +74,6 @@ t('Japanese card: English name, English set name, no Japanese text in any fact',
     assert.ok(l.length >= 5, JSON.stringify(l));
     l.forEach(x => assert.ok(!JP.test(x), 'Japanese text in a fact: ' + x));
   }
-  const det = F.detailLines(c, jaChar);
-  assert.ok(det.includes('Charizard ex has 330 HP') && det.includes("It's a Stage 2 card"), JSON.stringify(det));
-  const all = F.pool(c, { details: jaChar });
-  const evo = [].concat(...Object.values(all)).filter(x => /evolves from/.test(x));
-  assert.ok(evo.length <= 1, 'evolves-from said twice: ' + JSON.stringify(evo));
   assert.strictEqual(F.rarityNote('Shiny Ultra Rare'), 'A shiny-colored Pokemon');
 });
 t('every Japanese card in the index gets an English headline or a safe fallback, and an English set name', () => {

@@ -132,7 +132,7 @@
             return a && b && a.textContent !== 'Loading' && b.textContent !== 'Loading';
           }, 15000).then(function (d) {
             var card = document.getElementById('cardInfo').textContent;
-            check('Pikachu slab view: English only, Pop link, 5+ facts, artist and rarity filled', d.ok && !/[\u3040-\u30ff\u4e00-\u9fff]/.test(card) && !!document.querySelector('#cardInfo .pop-link') &&
+            check('Pikachu slab view: English only, no grade or pop link, 5+ facts, artist and rarity filled', d.ok && !/[\u3040-\u30ff\u4e00-\u9fff]/.test(card) && !document.querySelector('#cardInfo .pop-link, #cardInfo .badge.grade') &&
               document.querySelectorAll('#ciFacts li').length >= 5 && !document.querySelector('#cardInfo .links'), card.slice(0, 260));
           });
         });

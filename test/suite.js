@@ -35,6 +35,8 @@
             if (first && first !== f.id) { T.firstWrong++; if (verdict === 'OK') T.fixed++; }
             if (verdict === 'OK') { T.ok++; T.ms.push(tFirst); } else if (verdict === 'WRONG') T.wrong++; else T.miss++;
             var grade = f.slab ? ' grade=' + (S.slabInfo.grader || '-') + ' ' + (S.slabInfo.grade || '-') + ' cert=' + (S.slabInfo.cert || '-') : '';
+            if (!f.slab && (S.slabProof || S.slabInfo.grader || document.querySelector('#cardInfo .badge.grade'))) grade += ' FALSE-GRADED';
+            if (got && !/^ja-/.test(f.id) && /^(label:)?ja/.test(got)) grade += ' FALSE-JAPANESE';
             log(verdict + ' ' + pass.name + ' ' + (f.slab ? '[SLAB] ' : '') + f.id + ' ' + f.name + ' -> ' + (got || S.shownId || 'nothing') +
               (first && first !== got ? ' (first ' + first + ')' : '') + ' ' +
               tFirst + 'ms ' + (S.frames - f0) + 'fr lg=' + (S.lastArt ? S.lastArt.langGap + '/' + S.lastArt.card.set.lang : '-') + ' lang=' + S.lang + ' ' + S.last.phase + (S.last.found ? '+edges' : '') + grade +
