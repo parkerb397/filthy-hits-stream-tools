@@ -5,7 +5,7 @@
  */
 (function () {
   'use strict';
-  var VERSION = '4.4.0';   // keep in sync with version.json and sw.js
+  var VERSION = '4.5.0';   // keep in sync with version.json and sw.js
   var tools = [];
   var current = null;
   var settingsKey = 'fh.settings.v1';

@@ -80,6 +80,8 @@
     var best = ix.cards[J.best.i], other = null;
     J.group.forEach(function (h) { if (ix.cards[h.i].set.lang !== best.set.lang && (other === null || h.d < other)) other = h.d; });
     return { card: best, d: J.best.d, gap: J.gap, conf: J.conf, instant: J.instant, langGap: other === null ? null : other - J.best.d,
+      // v4.5: are the card's edges really there? Stops a random match on an empty frame.
+      seen: J.instant || ArtHash.outline(f.d, f.w, f.h, res.box) >= 3,
       group: J.group.map(function (h) { return ix.cards[h.i]; }),
       ranked: res.hits.map(function (h) { return { card: ix.cards[h.i] }; }) };
   }
@@ -372,7 +374,7 @@
         codeP.then(function () {
           S.busy = false; S.deep = false;
           if (S.shownId) return;                 // the barcode memory or PSA already showed it
-          if (win) {
+          if (win && win.seen) {
             var pick = pickFromGroup(win);
             S.lockThumb = S.lastThumbSafe(); S.movedOn = false;
             S.lastArt = win;
@@ -892,7 +894,8 @@
       var art = null;
       try { art = artLook(r, ph === 'slab' && o ? slabCardBox(o) : o); } catch (e) { art = null; }
       S.lastArt = art;
-      if (art && art.conf !== 'weak') {
+      S.present = !!(art && art.seen);
+      if (art && art.conf !== 'weak' && art.seen) {
         var aid = CardCore.cardId(art.card);
         if (S.artAgree.id === aid) S.artAgree.n++; else S.artAgree = { id: aid, n: 1 };
         // v4.0: a "likely" match (close, clear of rivals, but short of "sure") also locks once 3 reads agree with no
@@ -1001,7 +1004,8 @@
     // Count how many reads (of this kind: raw or slab) agreed on the same best card.
     var A = (S.agreeBy || (S.agreeBy = { card: { id: null, n: 0 }, slab: { id: null, n: 0 } }))[ph || 'card'];
     if (c && res.confidence !== 'weak') { if (A.id === id) A.n++; else { A.id = id; A.n = 1; } }
-    if (c && (res.confidence === 'sure' || (res.confidence === 'likely' && A.id === id && A.n >= 3))) {
+    // v4.5: a "likely" read repeats itself on a still background, so it also needs a card in view.
+    if (c && (res.confidence === 'sure' || (res.confidence === 'likely' && A.id === id && A.n >= 3 && (S.present || graded())))) {
       S.lockThumb = th;
       S.movedOn = false;
       status('Got it', 'locked');
@@ -1091,11 +1095,11 @@
     return '<div class="quick-facts" id="ciFacts"><div class="eyebrow">Selling points</div><ol>' +
       FunFacts.pick(c, { slab: slab }).map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ol></div>';
   }
-  function paintPoints(c, slab, d) {
+  function paintPoints(c, slab, d, works) {
     var box = $('ciFacts'), ol = box && box.querySelector('ol');
     if (!ol || !window.FunFacts) return;
     var had = Array.prototype.map.call(ol.children, function (li) { return li.textContent; });
-    ol.innerHTML = FunFacts.pick(c, { slab: slab, details: d }).map(function (l) {
+    ol.innerHTML = FunFacts.pick(c, { slab: slab, details: d, artistCards: works }).map(function (l) {
       return '<li' + (had.indexOf(l) < 0 ? ' class="new"' : '') + '>' + esc(l) + '</li>';
     }).join('');
   }
@@ -1187,6 +1191,8 @@
       fillInfo(d);
       fillPrice(d);
       paintPoints(c, slab, d);
+      // v4.5: once the artist's other cards are in, the artist line gets more specific.
+      if (d && d.illustrator) artistCards(d.illustrator).then(function (works) { if (still()) paintPoints(c, slab, d, works); }).catch(function () {});
     }).catch(function () {
       if (!still()) return;
       infoOffline();

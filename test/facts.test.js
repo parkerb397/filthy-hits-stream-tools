@@ -38,15 +38,26 @@ t('slab pop only speaks when PSA returned it', () => {
   F.pick(cardOf('base1', '4'), { slab: { grader: 'PSA' } }).forEach(x => assert.ok(!/higher|PSA's count/.test(x), x));
   F.pick(cardOf('base1', '4'), {}).forEach(x => assert.ok(!/graded/i.test(x), 'raw card read as graded: ' + x));
 });
-t('every English card: 1 to 6 lines, no price promises or buying pressure', () => {
+t('every English card: 4 to 5 lines, no price promises or buying pressure', () => {
   const bad = /\$|\bworth\b|\binvest|\bgo up\b|\bbid(s|ding)?\b|\bhurry\b|don't miss|\bbuy now\b/i;
   let n = 0;
   allCards.filter(c => c.set.lang === 'en').forEach(c => {
     const l = F.pick(c, {}); n++;
-    assert.ok(l.length >= 1 && l.length <= 6, c.set.id + ' ' + c.localId + ' got ' + l.length);
+    assert.ok(l.length >= 4 && l.length <= 5, c.set.id + ' ' + c.localId + ' got ' + l.length);
     l.forEach(x => assert.ok(!bad.test(x) && !NOT_COLLECTOR.test(x), c.set.id + ': ' + x));
   });
   console.log('  checked', n, 'cards');
+});
+t('every card with a listed artist gets exactly one artist line and still 4 to 5 lines', () => {
+  const works = allCards.filter(c => c.set.id === 'sv03.5').slice(0, 30);
+  for (const [set, num] of [['sv03.5', '199'], ['sv03.5', '001'], ['base1', '4'], ['ja-SV2a', '201']]) {
+    for (const extra of [{}, { artistCards: works }]) {
+      const l = F.pick(cardOf(set, num), Object.assign({ details: { illustrator: 'Test Artist', variants: { firstEdition: true, holo: true } } }, extra));
+      assert.strictEqual(l.filter(x => /^Art by Test Artist/.test(x)).length, 1, JSON.stringify(l));
+      assert.ok(l.length >= 4 && l.length <= 5, JSON.stringify(l));
+    }
+  }
+  assert.ok(/\d+ other cards/.test(F.artistLine('Test Artist', cardOf('base1', '4'), works)));
 });
 t('Japanese card and a label-only McDonald\'s slab still get points', () => {
   assert.ok(F.pick(cardOf('ja-SV2a', '201'), {}).length >= 2);
